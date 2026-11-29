@@ -20,6 +20,11 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
 → beta (Prepare, Deploy, SmokeTest) → prod (PromoteToProd approval, Prepare, Deploy, SmokeTest).
 ![CodePipeline console](docs/pipeline-console.png)
 
+The app on prod (reference, Nov 28 2026, end of Phase 5): auth card (Sign in / Create account tabs, Google button,
+forgot password) and the signed-in area (sidebar with locked PRO item, tier badge, Replay tutorial, sign out).
+
+<img src="docs/screenshot-sign-in.png" alt="Sign-in page on prod" width="380"> <img src="docs/screenshot-app.png" alt="Signed-in app with sidebar on prod" width="380">
+
 ## Decisions
 - Build order: infra → backend → frontend
 - One AWS account for now (456423665721, us-west-2): pipeline, beta and prod all live there (decided in 3.0:
@@ -28,6 +33,9 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
 - AWS account comes from env var USER_MGMT_ACCOUNT (set in ~/.zshrc; validated as 12 digits in environments.ts).
   The pipeline passes it to CodeBuild (`env: { USER_MGMT_ACCOUNT: this.account }`)
 - Config pattern: infra/config/types.ts + environments.ts (stage, env, retainData, pointInTimeRecovery, lambda, api, web.allowedOrigins)
+- Project names (5.7): ONLY in `infra/config/app.ts` (`APP.name` = resource names `${APP.name}-${stage}`,
+  `APP.stackPrefix` = stack/pipeline names, `APP.tag` = Project tag). Construct IDs stay literal (they drive logical
+  IDs). New project: README "New project from this template" checklist. Use backticks for `${…}`, never `'…'`
 - DynamoDB single-table design: table `usermanagement-${stage}`, keys pk/sk, GSI1 (gsi1pk/gsi1sk), PAY_PER_REQUEST.
   Access patterns + the 10 rules for adding one: [docs/dynamodb.md](docs/dynamodb.md) (add the row BEFORE coding)
 - Names: max 100 chars (5.3): gateway model `maxLength: 100` + Java `Validation.maxLength` (`Validation.TooLong`)
@@ -274,7 +282,11 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
   Beta test: 401/404 shape via curl, "Invalid request body" + Request ID in the form, downgrade-while-signed-in →
   server 403 Tier.Required → upgrade prompt + badge FREE, still signed in (umtest2 restored to PRO)
 - 5.3 slim: names max 100 chars (gateway model + Java `maxLength`, `Validation.TooLong`, boundary test 101);
-  26 JUnit tests. 5.4: docs/dynamodb.md (items, AP1–AP6, planned P2–P6, 10 rules, cost)
+  26 JUnit tests. 5.4: docs/dynamodb.md (items, AP1–AP6, planned P2–P6, 10 rules, cost). Deployed beta (881ec37)
+- 5.7: `infra/config/app.ts` (APP.name / stackPrefix / tag) used for every name in the stack, stage, pipeline,
+  bin/infra.ts, environments.ts; README.md with overview, build/deploy, OpenAPI export command, "New project from
+  this template" checklist, before-real-users list. Proof: `cdk diff` of pipeline + beta + prod = no name/tag
+  change (only JAR hash; prod also the pending 5.3 model). **Phase 5 done (trimmed scope)**
 
 ## Phase 4 plan (reusable starter for a future app)
 Public landing page, social login, user tiers, sidebar for signed-in pages.
@@ -328,8 +340,9 @@ DEFERRED (do in the new project when needed): 5.5, 5.6, 5.6b, 5.8 (5.8 before re
 Already done from the review: frontend 403 Tier.Required fix (4.4a), tutorialVersion P1 (4.3d)
 
 ## Current step
-Phase 5 (trimmed): 5.3 slim + 5.4 doc on `feature/5.3-validation` (code done, 26 tests) → diff, commit, deploy,
-beta check (101-char name → 400) → 5.7 Template = end of Phase 5, then the user starts a new project. Open cosmetic check
-from 5.2: field errors under the inputs (a space in each name on the hosted profile page).
+**Phase 5 done** (trimmed scope: 5.1, 5.2, 5.3 slim, 5.4, 5.7) once `feature/5.7-template` is merged and prod is
+promoted. The template is ready: the user starts a NEW project from it (README checklist). Deferred items (5.5, 5.6,
+5.6b, 5.8, rest of 5.3, hardening backlog) are done in the new project when needed. Open cosmetic check from 5.2:
+field errors under the inputs (a space in each name on the hosted profile page).
 Uncommitted doc edits on main (scope decision) ride along on the next feature branch.
 Workflow: `feature/*` branches; merge to `main` = deploy; put doc updates on the branch (one pipeline run).

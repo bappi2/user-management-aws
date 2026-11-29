@@ -632,6 +632,24 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 - Items, current access patterns AP1–AP6 (AP6 = tutorial, the review's P1), planned P2–P6, the 10 rules,
   cost note, Map.of 10-pair gotcha. Linked from the CLAUDE.md DynamoDB decision
 
+### 5.3 + 5.4: Deploy
+- 881ec37, pipeline ce5051fb: beta deployed + smoke test; deployed model shows `maxLength: 100` on both names
+- Mistake: commit commands run from `services/user-api` (gotcha 29) → nothing staged, `git switch main` carried the
+  changes along; fixed by `cd` to the root + `git switch feature/5.3-validation` + redo
+
+### 5.7: Template
+- `infra/config/app.ts`: `APP.name` (`usermanagement`), `APP.stackPrefix` (`UserManagement`), `APP.tag`
+  (`user-management`); used in 7 resource names in the stack, stack name + tag in the stage, pipeline name,
+  bin/infra.ts, Cognito domain prefixes + SSM path in environments.ts. Construct IDs, class names, Java package unchanged
+- Proof that nothing was renamed: `cdk diff` of the pipeline AND both stages (plain `cdk diff` only covers the pipeline
+  stack) → only JAR hash; prod also showed the not-yet-promoted 5.3 model
+- Mistakes: `imort`; my placeholder `'…/config/app'` copied literally (ellipsis char, not `..`); `'${APP.x}'` in
+  normal quotes (CDK: «StackNameInvalidFormat» … got '${APP.stackPrefix}-Pipeline'); `'APP.tag'` in quotes
+  (would have tagged everything `Project=APP.tag`); first fixes not saved
+- README.md (new): overview, build/deploy, OpenAPI export command, "New project from this template" checklist
+  (names, account + GitHub, Google sign-in, first deploy, make it yours), before-real-users list
+- **Phase 5 done** (trimmed): 5.1, 5.2, 5.3 slim, 5.4, 5.7. Deferred: 5.5, 5.6, 5.6b, 5.8, rest of 5.3
+
 ---
 
 ## Gotchas collected
@@ -701,6 +719,11 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 59. Cognito authorizer: malformed token (not a parseable JWT) → 401 like a missing one; only a parseable but
     invalid/expired token → 403
 
+60. Only backticks interpolate: `` `${APP.name}-beta` `` works, `'${APP.name}-beta'` is literal text; a constant on its
+    own needs no quotes (`APP.tag`, not `'APP.tag'`)
+61. `…` (one ellipsis character) is not `..`; type relative paths by hand (macOS may auto-replace three dots)
+62. `cdk diff` without a name only diffs the pipeline stack; stages need `UserManagement-Pipeline/<stage>/UserManagement`
+63. A rename refactor is proven by an EMPTY diff: if a generated name differs by one character, the diff shows it
 ---
 
 ## Commands cheat sheet
@@ -757,4 +780,4 @@ aws apigateway create-deployment --rest-api-id <id> --stage-name beta
 
 ## Next
 
-Phase 5: 5.2 Errors (deploy + beta test), then 5.3 Validation. See CLAUDE.md "Current step" and "Phase 5 plan".
+Phase 5 done (trimmed scope). Next: a NEW project from this template (README "New project from this template").
