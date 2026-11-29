@@ -1,4 +1,6 @@
+
 import { Stage, StageConfig } from './types';
+import { APP } from './app';
 
 const ACCOUNT = process.env.USER_MGMT_ACCOUNT;
 if (!ACCOUNT || !/^\d{12}$/.test(ACCOUNT)) {
@@ -17,9 +19,9 @@ export const STAGES: Record<Stage, StageConfig> = {
     // beta:
     web: { allowedOrigins: ['http://localhost:5173'] },
     auth: {
-      domainPrefix: 'usermanagement-beta',     // prod: 'usermanagement-prod'
+      domainPrefix: `${APP.name}-beta`,     // prod: 'usermanagement-prod'
       googleClientId: '431777174815-03qcn92i28dtl0m2g9lp194gtkkfdq67.apps.googleusercontent.com',
-      googleClientSecretParameter: '/usermanagement/google-client-secret',
+      googleClientSecretParameter: `/${APP.name}/google-client-secret`,
     },
 
   },
@@ -33,9 +35,9 @@ export const STAGES: Record<Stage, StageConfig> = {
     // prod:
     web: { allowedOrigins: [] },   // CloudFront URL added in 2.5
     auth: {
-      domainPrefix: 'usermanagement-prod',
+      domainPrefix: `${APP.name}-prod`,
       googleClientId: '431777174815-03qcn92i28dtl0m2g9lp194gtkkfdq67.apps.googleusercontent.com',
-      googleClientSecretParameter: '/usermanagement/google-client-secret',
+      googleClientSecretParameter: `/${APP.name}/google-client-secret`,
     },
   },
 

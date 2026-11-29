@@ -13,7 +13,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
-
+import { APP } from '../config/app';
 
 
 
@@ -32,7 +32,7 @@ export class UserManagementStack extends Stack {
     const { config } = props;
 
     this.table = new dynamodb.TableV2(this, 'Table', {
-      tableName: `usermanagement-${config.stage}`,
+      tableName: `${APP.name}-${config.stage}`,
       partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'sk', type: dynamodb.AttributeType.STRING },
       billing: dynamodb.Billing.onDemand(),
@@ -53,7 +53,7 @@ export class UserManagementStack extends Stack {
 
         // Evently: Keycloak realm
     const userPool = new cognito.UserPool(this, 'UserPool', {
-      userPoolName: `usermanagement-${config.stage}`,
+      userPoolName: `${APP.name}-${config.stage}`,
       signInAliases: { email: true },
       signInCaseSensitive: false,
       selfSignUpEnabled: true,
@@ -160,7 +160,7 @@ export class UserManagementStack extends Stack {
     // App client used by the React app (SRP + Google via OAuth) and the CLI (USER_PASSWORD)
     // Defined after the distribution: OAuth callback URLs need the CloudFront URL.
     const webClient = userPool.addClient('WebClient', {
-      userPoolClientName: `usermanagement-${config.stage}-web`,
+      userPoolClientName: `${APP.name}-${config.stage}-web`,
       generateSecret: false,
       authFlows: { userSrp: true, userPassword: true },
       preventUserExistenceErrors: true,
@@ -190,7 +190,7 @@ export class UserManagementStack extends Stack {
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'UserPoolClientId', { value: webClient.userPoolClientId });
 
-    const functionName = `usermanagement-${config.stage}-api`;
+    const functionName = `${APP.name}-${config.stage}-api`;
 
     const logGroup = new logs.LogGroup(this, 'ApiFunctionLogs', {
       logGroupName: `/aws/lambda/${functionName}`,
@@ -236,7 +236,7 @@ export class UserManagementStack extends Stack {
     });
 
         // Cognito PostConfirmation trigger (Evently: RegisterUserCommandHandler)
-    const postConfirmationName = `usermanagement-${config.stage}-post-confirmation`;
+    const postConfirmationName = `${APP.name}-${config.stage}-post-confirmation`;
 
     const postConfirmationLogs = new logs.LogGroup(this, 'PostConfirmationLogs', {
       logGroupName: `/aws/lambda/${postConfirmationName}`,
@@ -264,7 +264,7 @@ export class UserManagementStack extends Stack {
 
 
     const api = new apigw.RestApi(this, 'Api', {
-      restApiName: `usermanagement-${config.stage}`,
+      restApiName: `${APP.name}-${config.stage}`,
       deployOptions: {
         stageName: config.stage,
         throttlingRateLimit: config.api.throttleRateLimit,
@@ -283,7 +283,7 @@ export class UserManagementStack extends Stack {
     // Evently: .RequireAuthorization()
     const authorizer = new apigw.CognitoUserPoolsAuthorizer(this, 'UserPoolAuthorizer', {
       cognitoUserPools: [userPool],
-      authorizerName: `usermanagement-${config.stage}-cognito`,
+      authorizerName: `${APP.name}-${config.stage}-cognito`,
     });
 
     

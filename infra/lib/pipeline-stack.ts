@@ -1,4 +1,5 @@
 import { Stack, StackProps } from 'aws-cdk-lib';
+import { APP } from '../config/app';
 import { Construct } from 'constructs';
 import * as pipelines from 'aws-cdk-lib/pipelines';
 import * as codebuild from 'aws-cdk-lib/aws-codebuild';
@@ -6,6 +7,7 @@ import * as codepipeline from 'aws-cdk-lib/aws-codepipeline';
 import { PIPELINE } from '../config/pipeline';
 import { STAGES } from '../config/environments';
 import { UserManagementStage } from './user-management-stage';
+
 
 /** Post-deploy checks for one stage: site, runtime config, authorizer, CORS. */
 function smokeTest(stage: UserManagementStage): pipelines.ShellStep {
@@ -35,7 +37,7 @@ export class PipelineStack extends Stack {
     });
 
     const pipeline = new pipelines.CodePipeline(this, 'Pipeline', {
-      pipelineName: 'UserManagement-Pipeline',
+      pipelineName: `${APP.stackPrefix}-Pipeline`,
       pipelineType: codepipeline.PipelineType.V2,  // pay per action-minute, nothing while idle
       crossAccountKeys: false,                     // one account: no KMS key needed
 
