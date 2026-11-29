@@ -15,6 +15,14 @@ public final class Validation {
         }
         return this;
     }
+    public Validation maxLength(String field, String label, String value, int max) {
+        if (value != null && value.trim().length() > max) {
+            errors.add(new ProblemDetails.FieldError(field, "Validation.TooLong",
+                    label + " must be at most " + max + " characters"));
+        }
+        return this;
+    }
+
 
     public Validation atLeast(String field, String label, Integer value, int min) {
         if (value == null || value < min) {

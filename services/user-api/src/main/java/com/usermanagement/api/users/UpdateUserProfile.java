@@ -30,9 +30,11 @@ public final class UpdateUserProfile implements Endpoint {
 
         Request request = Json.read(event.getBody(), Request.class);
         new Validation()
-                .notBlank("firstName", "First name", request.firstName())
-                .notBlank("lastName", "Last name", request.lastName())
-                .throwIfInvalid();
+            .notBlank("firstName", "First name", request.firstName())
+            .maxLength("firstName", "First name", request.firstName(), 100)
+            .notBlank("lastName", "Last name", request.lastName())
+            .maxLength("lastName", "Last name", request.lastName(), 100)
+            .throwIfInvalid();
 
         if (!users.updateName(userId, request.firstName().trim(), request.lastName().trim())) {
             throw CurrentUser.notFound(userId);

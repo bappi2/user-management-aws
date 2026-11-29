@@ -166,6 +166,19 @@ class ApiHandlerTest {
         assertEquals(null, response.getHeaders().get("Access-Control-Allow-Origin"));
     }
 
+    @Test
+    void updateWithTooLongNameReturnsFieldError() throws Exception {
+        String longName = "x".repeat(101);
+        var response = call("PUT", "/v1/users/profile",
+                "{\"firstName\":\"" + longName + "\",\"lastName\":\"Doe\"}", USER_ID);
+
+        assertEquals(400, response.getStatusCode());
+        var error = body(response).get("errors").get(0);
+        assertEquals("firstName", error.get("field").asText());
+        assertEquals("Validation.TooLong", error.get("code").asText());
+    }
+
+
     // --- helpers ---------------------------------------------------------------
 
     private APIGatewayProxyResponseEvent call(String method, String resource, String body, String userId) {

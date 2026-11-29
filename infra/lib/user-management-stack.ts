@@ -304,8 +304,8 @@ export class UserManagementStack extends Stack {
         required: ['firstName', 'lastName'],
         additionalProperties: false,
         properties: {
-          firstName: { type: apigw.JsonSchemaType.STRING, minLength: 1 },
-          lastName: { type: apigw.JsonSchemaType.STRING, minLength: 1 },
+          firstName: { type: apigw.JsonSchemaType.STRING, minLength: 1, maxLength: 100 },
+          lastName: { type: apigw.JsonSchemaType.STRING, minLength: 1, maxLength: 100 },
         },
       },
     });
