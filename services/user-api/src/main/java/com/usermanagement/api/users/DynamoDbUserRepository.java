@@ -1,24 +1,18 @@
 package com.usermanagement.api.users;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
-import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
-import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
-import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 import software.amazon.awssdk.services.dynamodb.model.ReturnValuesOnConditionCheckFailure;
 
 
-/** Evently: Infrastructure/Users/UserRepository.cs, but single-table DynamoDB instead of EF Core. */
 public final class DynamoDbUserRepository implements UserRepository {
 
     private static final String PROFILE = "PROFILE";
-    private static final String EMAIL = "EMAIL";
 
     private final DynamoDbClient dynamo;
     private final String tableName;
@@ -51,52 +45,6 @@ public final class DynamoDbUserRepository implements UserRepository {
         }
     }
 
-/*
-    @Override
-    public boolean insert(User user) {
-        String now = Instant.now().toString();
-
-        Map<String, AttributeValue> profile = Map.of(
-                "pk", s(userPk(user.id())),
-                "sk", s(PROFILE),
-                "type", s("User"),
-                "id", s(user.id()),
-                "email", s(user.email()),
-                "firstName", s(user.firstName()),
-                "lastName", s(user.lastName()),
-                "createdAt", s(now),
-                "updatedAt", s(now));
-
-        Map<String, AttributeValue> emailReservation = Map.of(
-                "pk", s(emailPk(user.email())),
-                "sk", s(EMAIL),
-                "type", s("UserEmail"),
-                "userId", s(user.id()),
-                "createdAt", s(now));
-
-        try {
-            dynamo.transactWriteItems(request -> request.transactItems(
-                    TransactWriteItem.builder()
-                            .put(put -> put.tableName(tableName)
-                                    .item(profile)
-                                    .conditionExpression("attribute_not_exists(pk)"))
-                            .build(),
-                    TransactWriteItem.builder()
-                            .put(put -> put.tableName(tableName)
-                                    .item(emailReservation)
-                                    .conditionExpression("attribute_not_exists(pk)"))
-                            .build()));
-            return true;
-        } catch (TransactionCanceledException e) {
-            // cancellationReasons are in the same order as transactItems: [0] profile, [1] email
-            List<CancellationReason> reasons = e.cancellationReasons();
-            if (reasons.size() > 1 && "ConditionalCheckFailed".equals(reasons.get(1).code())) {
-                return false; // email already registered
-            }
-            throw e; // anything else is unexpected -> 500
-        }
-    } */
-
     @Override
     public Optional<User> findById(String id) {
         GetItemResponse response = dynamo.getItem(request -> request
@@ -109,8 +57,8 @@ public final class DynamoDbUserRepository implements UserRepository {
         }
 
         Map<String, AttributeValue> item = response.item();
-        AttributeValue tier = item.get("tier");                 // null for profiles created before 4.3
-        AttributeValue tutorial = item.get("tutorialVersion");  // null until the user finishes a tutorial
+        AttributeValue tier = item.get("tier");                 
+        AttributeValue tutorial = item.get("tutorialVersion");  
 
         return Optional.of(new User(
                 item.get("id").s(),
@@ -162,10 +110,6 @@ public final class DynamoDbUserRepository implements UserRepository {
 
     static String userPk(String id) {
         return "USER#" + id;
-    }
-
-    static String emailPk(String email) {
-        return "EMAIL#" + email;
     }
 
     private static AttributeValue s(String value) {

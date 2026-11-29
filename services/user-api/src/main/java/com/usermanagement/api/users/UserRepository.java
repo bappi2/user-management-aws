@@ -2,10 +2,9 @@ package com.usermanagement.api.users;
 
 import java.util.Optional;
 
-/** Evently: IUserRepository. DynamoDB implementation in 1.4b; in-memory one in tests. */
 public interface UserRepository {
 
-    /** @return false if the email is already registered */
+    /** Creates the profile if it doesn't exist yet. @return false if it already existed (idempotent retry) */
     boolean insert(User user);
 
     Optional<User> findById(String id);

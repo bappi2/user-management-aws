@@ -370,8 +370,6 @@ export class UserManagementStack extends Stack {
       responseHeaders: { 'Access-Control-Allow-Origin': "'*'" },
     });
 
-
-    //const integration = new apigw.LambdaIntegration(apiFunction);
     const integration = new apigw.LambdaIntegration(liveAlias);
 
 

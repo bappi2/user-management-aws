@@ -3,10 +3,9 @@ package com.usermanagement.api.users;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.usermanagement.api.Endpoint;
-import com.usermanagement.api.http.ApiException;
 import com.usermanagement.api.http.HttpResponses;
-import com.usermanagement.api.http.Json;
 import com.usermanagement.api.http.RequestIdentity;
+import com.usermanagement.api.http.Json;
 import com.usermanagement.api.http.Validation;
 
 /** Evently: Presentation/Users/UpdateUserProfile.cs + UpdateUserCommandValidator + handler. */
@@ -36,7 +35,7 @@ public final class UpdateUserProfile implements Endpoint {
                 .throwIfInvalid();
 
         if (!users.updateName(userId, request.firstName().trim(), request.lastName().trim())) {
-            throw ApiException.notFound("Users.NotFound", "The user with the identifier " + userId + " not found");
+            throw CurrentUser.notFound(userId);
         }
 
         return HttpResponses.noContent(); // Evently: Results.NoContent

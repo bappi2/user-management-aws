@@ -7,7 +7,6 @@ public final class RequestIdentity {
 
     private RequestIdentity() {}
 
-    /** Evently: claims.GetUserId(). Claims are filled by the Cognito authorizer (later phase). */
     public static String requireUserId(APIGatewayProxyRequestEvent event) {
         var ctx = event.getRequestContext();
         if (ctx != null

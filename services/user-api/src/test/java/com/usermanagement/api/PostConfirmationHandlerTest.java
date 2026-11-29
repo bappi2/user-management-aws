@@ -1,6 +1,7 @@
 package com.usermanagement.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.amazonaws.services.lambda.runtime.events.CognitoUserPoolPostConfirmationEvent;
@@ -54,16 +55,38 @@ class PostConfirmationHandlerTest {
         assertEquals(event, handler.handleRequest(event, null));
     }
 
-    private static CognitoUserPoolPostConfirmationEvent event(String triggerSource) {
-        var request = new CognitoUserPoolPostConfirmationEvent.Request();
-        request.setUserAttributes(Map.of(
+        private static CognitoUserPoolPostConfirmationEvent event(String triggerSource) {
+        return event(triggerSource, Map.of(
                 "sub", "sub-123",
                 "email", "Jane@Example.com",
                 "given_name", "Jane",
                 "family_name", "Doe"));
+    }
+    @Test
+    void missingNamesStillCreateProfile() {
+        handler.handleRequest(event("PostConfirmation_ConfirmSignUp",
+                Map.of("sub", "sub-123", "email", "jane@example.com")), null);
+
+        assertEquals("", users.findById("sub-123").orElseThrow().firstName());
+    }
+
+    @Test
+    void missingEmailFailsWithClearMessage() {
+        var e = assertThrows(IllegalStateException.class, () -> handler.handleRequest(
+                event("PostConfirmation_ConfirmSignUp", Map.of("sub", "sub-123")), null));
+
+        assertTrue(e.getMessage().contains("missing email"));
+    }
+
+
+    private static CognitoUserPoolPostConfirmationEvent event(String triggerSource, Map<String, String> attributes) {
+        var request = new CognitoUserPoolPostConfirmationEvent.Request();
+        request.setUserAttributes(attributes);
         var event = new CognitoUserPoolPostConfirmationEvent();
         event.setTriggerSource(triggerSource);
+        event.setUserName("jane");
         event.setRequest(request);
         return event;
     }
+
 }

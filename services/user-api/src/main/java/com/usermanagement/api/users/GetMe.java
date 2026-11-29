@@ -3,9 +3,7 @@ package com.usermanagement.api.users;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.usermanagement.api.Endpoint;
-import com.usermanagement.api.http.ApiException;
 import com.usermanagement.api.http.HttpResponses;
-import com.usermanagement.api.http.RequestIdentity;
 
 /** Who am I and what may I do: profile + tier. The frontend calls it once after sign-in. */
 public final class GetMe implements Endpoint {
@@ -26,10 +24,7 @@ public final class GetMe implements Endpoint {
 
     @Override
     public APIGatewayProxyResponseEvent handle(APIGatewayProxyRequestEvent event) {
-        String userId = RequestIdentity.requireUserId(event);
-
-        User user = users.findById(userId).orElseThrow(() ->
-                ApiException.notFound("Users.NotFound", "The user with the identifier " + userId + " not found"));
+        User user = CurrentUser.require(event, users);
 
         return HttpResponses.ok(new Response(user.id(), user.email(), user.firstName(), user.lastName(),
                 user.tier(), user.tutorialVersion()));

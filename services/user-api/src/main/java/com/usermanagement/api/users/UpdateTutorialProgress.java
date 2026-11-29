@@ -3,7 +3,6 @@ package com.usermanagement.api.users;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.usermanagement.api.Endpoint;
-import com.usermanagement.api.http.ApiException;
 import com.usermanagement.api.http.HttpResponses;
 import com.usermanagement.api.http.Json;
 import com.usermanagement.api.http.RequestIdentity;
@@ -33,7 +32,7 @@ public final class UpdateTutorialProgress implements Endpoint {
         new Validation().atLeast("Version", request.version(), 1).throwIfInvalid();
 
         if (!users.raiseTutorialVersion(userId, request.version())) {
-            throw ApiException.notFound("Users.NotFound", "The user with the identifier " + userId + " not found");
+            throw CurrentUser.notFound(userId);
         }
         return HttpResponses.noContent();
     }

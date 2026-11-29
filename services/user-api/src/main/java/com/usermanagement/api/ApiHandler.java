@@ -1,5 +1,4 @@
 package com.usermanagement.api;
-
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
@@ -24,11 +23,7 @@ import java.util.HashMap;
 import java.util.Set;
 import com.usermanagement.api.users.UpdateTutorialProgress; 
 
-
-
-
 /** Lambda entry point. Evently: endpoint mapping (MapEndpoints) + global exception handler. */
-//public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> {
 public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent>, Resource {
 
     private final Map<String, Endpoint> routes;
@@ -67,8 +62,6 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
     private APIGatewayProxyResponseEvent route(APIGatewayProxyRequestEvent event, Context context) {
         String routeKey = event.getHttpMethod() + " " + event.getResource();
         String requestId = event.getRequestContext() != null ? event.getRequestContext().getRequestId() : null;
-        //System.out.println(Json.write(Map.of("routeKey", routeKey, "requestId", String.valueOf(requestId))));
-        //log(context, Json.write(Map.of("routeKey", routeKey, "requestId", String.valueOf(requestId))));
         log(context, LogLevel.INFO, Json.write(Map.of("routeKey", routeKey, "requestId", String.valueOf(requestId))));
 
 
@@ -81,21 +74,16 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
             return endpoint.handle(event);
         } catch (ApiException e) {
             return HttpResponses.problem(e);
-        //} catch (RuntimeException e) {
-        //    e.printStackTrace(); // real bug: full stack trace to CloudWatch
-        //    return HttpResponses.problem(new ApiException(500, "Server.Error", "Unexpected error", null));
-        //}
         } catch (RuntimeException e) {
             var trace = new java.io.StringWriter();
             e.printStackTrace(new java.io.PrintWriter(trace));
-            //log(context, "Unhandled error for " + routeKey + "\n" + trace);
             log(context, LogLevel.ERROR, "Unhandled error for " + routeKey + "\n" + trace);
 
             return HttpResponses.problem(new ApiException(500, "Server.Error", "Unexpected error", null));
         }
 
     }
-        /** SnapStart: runs once before the snapshot. Exercise the hot path so its classes are in the snapshot. */
+    /** SnapStart: runs once before the snapshot. Exercise the hot path so its classes are in the snapshot. */
     @Override
     public void beforeCheckpoint(org.crac.Context<? extends Resource> crac) {
         var priming = new APIGatewayProxyRequestEvent.ProxyRequestContext();
@@ -110,15 +98,6 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
     @Override
     public void afterRestore(org.crac.Context<? extends Resource> crac) {
         // nothing to refresh: SDK reconnects, credentials provider refreshes itself
-    }
-
-    /** LambdaLogger keeps multi-line messages (stack traces) as ONE CloudWatch event. */
-    private static void log(Context context, String message) {
-        if (context != null) {
-            context.getLogger().log(message + "\n");
-        } else {
-            System.out.println(message); // unit tests pass a null Context
-        }
     }
 
     private static void log(Context context, LogLevel level, String message) {
