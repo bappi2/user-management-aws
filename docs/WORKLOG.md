@@ -576,6 +576,40 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 - PostConfirmation: `required()` (sub/email → IllegalStateException with userName) and `optional()` (names → "" +
   WARN); `log(context, LogLevel, msg)`. The 2 new tests were written first and failed (NPE, null name) before the fix
 - 24 JUnit tests green. `cdk diff`: only JAR S3Key, new Lambda Versions, `live` aliases (both functions)
+- Deployed c592b25 (pipeline 86ca4d4a): beta + prod SmokeTests passed. CodeBuild log: `PMD version: 7.30.0`, check
+  clean, 24 tests. The `jrt-fs.jar` warning shows there too (corretto21): generic, not a JDK 27 issue
+
+### 5.2a: Java error shape
+- `title` used to hold the machine code (`"Users.NotFound"`); RFC 9457 says title = human summary, extensions allowed.
+  New ProblemDetails(type, title, status, detail, code, requestId, errors), FieldError(field, code, message)
+- ApiException(status, code, title, detail, errors) + `serverError()`; `toProblemDetails(requestId)`;
+  `HttpResponses.problem(e, requestId)` with the requestId `route()` already logged
+- Validation: `notBlank(field, label, value)`, `atLeast(field, label, value, min)`; field = JSON name ("firstName")
+- Dead code found while changing signatures: `conflict()` (for the removed /register), `email()`, `minLength()` +
+  EMAIL pattern → removed (PMD then flagged the leftover `Pattern` import)
+- Codes unchanged (they were the old titles) → tests switched from `title` to `code`, same expected values;
+  new test `problemHasReadableTitleStableCodeAndRequestId`. 25 tests
+- Mistake: my "replace the whole class" snippet lacked `package` + `import` → 11 errors ("duplicate class",
+  "file does not contain class"); then the compiler listed exactly the callers left to change
+
+### 5.2b: Gateway responses
+- One CDK helper `gatewayProblem(id, type, code, title, status?)` → 9 gateway responses with the same shape as Java
+  (`$context.error.messageString` is already quoted; `$context.requestId` isn't). Same construct IDs → in-place updates
+- New: MISSING_AUTHENTICATION_TOKEN → 404 `Route.NotFound` (REST API answers unknown paths with a misleading 403
+  that the frontend would treat as "session expired"), THROTTLED 429, REQUEST_TOO_LARGE 413, INTEGRATION_TIMEOUT 504
+- DEFAULT_4XX/5XX keep API Gateway's status and omit `status` (no template variable for it)
+- `cdk diff`: 5 GatewayResponse updated, 4 added, API Deployment + stage, Lambda versions/aliases
+
+### 5.2c: Frontend
+- api.ts: FieldError(field, code, message), ProblemDetails with optional code/requestId/status; `isTierError`
+  compares `code`; `isAuthError` stays status-based (also works without a body)
+- ProfileForm: field errors under their input (matched by `field`, `aria-invalid`), `title` + "Request ID: …"
+- Local dev against the not-yet-deployed beta showed `Request.ValidationFailed` as the message: the OLD gateway
+  template still had the code in `title`. Expected until deploy
+- `tsc -b`, `eslint src`, build clean (asset `index-C_b44jZF.js`)
+
+### 5.2d: Docs
+- docs/errors.md: shape, every code (Java + gateway) with status/title/where, frontend rules, "adding a new error"
 - Mistakes: deleting a javadoc line took the interface's `{` with it; a stray `ß` (Option+S); PMD dependencies
   pasted into the shade plugin (duplicate `<executions>`); pom replaced but not saved → same error again
 
@@ -637,6 +671,12 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 50. PMD only flags provably unused PRIVATE members; package-private dead code (`emailPk`) needs a human check
 51. Write the test first and watch it fail: proves the test checks something (2 failures → fix → green)
 52. Option+S on a Mac types `ß`: an `<identifier> expected` at a closing brace may be an invisible-ish stray character
+53. `mvn package` without `clean` re-shades an already shaded JAR (finalName = shaded name) → thousands of
+    "overlapping classes" warnings. Harmless; use `mvn clean package` before `cdk diff`
+54. Compare error `code`s in code, never `title`s: titles are for humans and get reworded
+55. REST API answers unknown paths with 403 "Missing Authentication Token" → map MISSING_AUTHENTICATION_TOKEN to 404
+56. "Replace the whole file/class" means including `package` and imports; a missing `package` line = "duplicate class"
+57. A new frontend against an old backend shows the old shape: test error UI after the deploy, not before
 
 ---
 
@@ -694,4 +734,4 @@ aws apigateway create-deployment --rest-api-id <id> --stage-name beta
 
 ## Next
 
-Phase 5: 5.1 Cleanup done (merge + deploy), then 5.2 Errors. See CLAUDE.md "Current step" and "Phase 5 plan".
+Phase 5: 5.2 Errors (deploy + beta test), then 5.3 Validation. See CLAUDE.md "Current step" and "Phase 5 plan".

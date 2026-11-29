@@ -35,7 +35,7 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
 - API design follows my Evently project (bappi2/evently7, Users module), adapted for Cognito:
   - Registration = Cognito SignUp + ConfirmSignUp (email code); NO /v1/users/register (removed in 1.5b)
   - GET/PUT /v1/users/profile behind Cognito authorizer (ID token in `Authorization`); userId = claims.sub
-  - One Lambda, router → one handler per use case; errors as RFC 7807 Problem Details
+  - One Lambda, router → one handler per use case; errors as RFC 9457 Problem Details
 - REST API (apigateway.RestApi), proxy integration, stage name = config.stage, throttling from config
 - Request validation: API Gateway models for shape (rejects at the edge, no Lambda cost) + Java validation
   for rules (authoritative, per-field errors). Gateway 400s use Problem Details (BAD_REQUEST_BODY gateway response)
@@ -51,7 +51,7 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
   `services/user-api/pmd-ruleset.xml` (unused private fields/methods/locals/params/assignments, unused imports,
   empty catch), `check` in `process-test-classes` → fails `mvn package` (and the pipeline) before the tests.
   Only provably unused PRIVATE code is flagged; package-private dead code needs a human/SonarQube.
-  The `jrt-fs.jar` auxClasspath warning locally is harmless (JDK 27 vs target 21)
+  The `jrt-fs.jar` auxClasspath warning is generic (also in CodeBuild on corretto21) and harmless
 - Same JAR, two handlers: ApiHandler (API Gateway) and users.PostConfirmationHandler (Cognito trigger,
   ≈ Evently RegisterUserCommandHandler); shared CDK `javaFunctionProps`
 - DynamoDB items: `USER#<sub>/PROFILE` only. Written by PostConfirmation via PutItem + attribute_not_exists
@@ -75,8 +75,15 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
 - Trigger: SnapStart + alias + read-only priming; timeout 5s (Cognito limit). Admin-created users don't fire it
 - IAM narrowed: API fn GetItem+UpdateItem; trigger fn PutItem+GetItem
 - Authorizer errors: missing token → 401 (UNAUTHORIZED), invalid token → 403 (ACCESS_DENIED); both Problem Details.
-  Frontend must treat 401 and 403 from /profile as "sign in again". Exception (4.3): 403 with title `Tier.Required`
+  Frontend must treat 401 and 403 from /profile as "sign in again". Exception (4.3): 403 with code `Tier.Required`
   comes from Java (valid user, tier too low) → show upgrade prompt, not sign-in
+- Error shape (5.2, full list in [docs/errors.md](docs/errors.md)): Problem Details + `code` (stable contract,
+  `Area.Reason`, compare THIS in code/tests) + readable `title` (rewordable) + `requestId` ($context.requestId) +
+  `errors[]` of FieldError(field = JSON name, code, message). Java: `ApiException(status, code, title, detail, errors)`,
+  `HttpResponses.problem(e, requestId)`, `Validation.notBlank(field, label, value)`. Gateway: one CDK helper
+  `gatewayProblem(id, type, code, title, status?)` for 9 gateway responses (BAD_REQUEST_BODY, UNAUTHORIZED,
+  ACCESS_DENIED, MISSING_AUTHENTICATION_TOKEN → 404 Route.NotFound, THROTTLED, REQUEST_TOO_LARGE,
+  INTEGRATION_TIMEOUT, DEFAULT_4XX/5XX without `status`: no template variable for the actual status)
 - Tiers (4.3): enum `Tier` FREE < PRO (declaration order = rank via `includes`; add BUSINESS etc. at the end when
   needed). Stored as the name on USER#<sub>/PROFILE `tier`; missing/unknown → FREE (fail closed, no migration).
   PostConfirmation writes FREE. Read from DynamoDB on every gated call (not from the token: upgrades apply on the next
@@ -147,8 +154,10 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
   - Convention: `components/` = reusable forms reporting events via callback props (SignInForm, ProfileForm…);
     `pages/` = one file per URL wiring them to router/context. App name in `src/brand.ts` (APP_NAME) + index.html title
   - api.ts = single API client: ID token in `Authorization`, ApiError(status, problem), 401/403 → ProfilePage calls
-    `signOut('Your session expired…')`. `isTierError` = 403 + title `Tier.Required` (upgrade prompt);
-    `isAuthError` = 401/403 EXCEPT tier errors (otherwise a FREE user on a PRO page gets signed out)
+    `signOut('Your session expired…')`. `isTierError` = 403 + code `Tier.Required` (upgrade prompt);
+    `isAuthError` = 401/403 EXCEPT tier errors (otherwise a FREE user on a PRO page gets signed out); status-based
+    on purpose (works without a body). ProfileForm shows `title` + `requestId` and field errors under the input
+    whose name matches `field`
   - /me (4.4a): MeProvider (src/me) = layout route between RequireAuth and AppLayout; loads GET /me once per visit
     (setState only in promise callbacks + `active` guard: lint rule set-state-in-effect), exposes `{ me, error, reload }`
     via `useMe()`. Unmounts on sign-out → no stale tier from the previous user. `hasTier(me, tier)` mirrors Java
@@ -166,7 +175,7 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
     hosted build fetches /config.json written by CDK (s3deploy Source.jsonData, deploy-time tokens). Same dist/ for every stage
 - CORS: allowed origins = config.web.allowedOrigins (beta: http://localhost:5173) + CloudFront URL (token).
   Three sources: RestApi defaultCorsPreflightOptions (OPTIONS), Java ApiHandler.withCors (echoes allowed Origin + Vary),
-  gateway responses (Unauthorized/AccessDenied/BadRequestBody/DEFAULT_4XX/DEFAULT_5XX) with `Access-Control-Allow-Origin: *`
+  gateway responses (all 9 via `gatewayProblem`) with `Access-Control-Allow-Origin: *`
 - Hosting: private S3 bucket (BLOCK_ALL, enforceSSL, autoDeleteObjects) + CloudFront with Origin Access Control,
   HTTPS redirect, PRICE_CLASS_100, SPA fallback (403/404 → /index.html). Cache: hashed assets
   `public, max-age=31536000, immutable`; index.html + config.json `no-cache` + invalidated on deploy (two BucketDeployments, prune false)
@@ -251,7 +260,13 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
 - 5.1: Cleanup: PMD gate added (found 9 leftovers: unused imports, private `EMAIL`, 2-arg `log`), commented-out code
   and the old transactional insert removed, `emailPk` removed by hand, javadocs fixed, `CurrentUser` helper in all
   5 endpoints, PostConfirmation null checks (+2 tests written first, failed, then fixed); 24 JUnit tests.
-  `cdk diff` reviewed: only JAR hash + Lambda Versions + `live` aliases
+  `cdk diff` reviewed: only JAR hash + Lambda Versions + `live` aliases. Deployed beta + prod (c592b25); PMD ran
+  in CodeBuild (7.30.0, 0 violations, 24 tests)
+- 5.2: Error shape: `code` + readable `title` + `requestId` + FieldError(field, code, message) in Java; 9 gateway
+  responses with the same shape via `gatewayProblem` (unknown path 403 → 404 Route.NotFound; 429/413/504 + defaults
+  now problem+json); frontend compares `code`, ProfileForm shows per-field errors + requestId; docs/errors.md.
+  Removed unused `conflict()`, `email()`, `minLength()`. 25 JUnit tests. Diff reviewed: 5 gateway responses
+  updated, 4 added, API Deployment, Lambda versions
 
 ## Phase 4 plan (reusable starter for a future app)
 Public landing page, social login, user tiers, sidebar for signed-in pages.
@@ -298,6 +313,7 @@ One `feature/*` branch each, in this order. Item numbers refer to the review.
 Already done from the review: frontend 403 Tier.Required fix (4.4a), tutorialVersion P1 (4.3d)
 
 ## Current step
-Phase 5, step 5.1 Cleanup on branch `feature/5.1-cleanup`: code done, build green, diff reviewed → commit, merge,
-deploy (beta, approve prod). Next: 5.2 Errors (see Phase 5 plan).
+Phase 5, 5.2 Errors on `feature/5.2-errors`: Java + gateway + frontend done (25 tests, lint clean, diff reviewed),
+docs/errors.md written → commit, merge, deploy, test on beta (curl the error cases + profile form), approve prod.
+Next: 5.3 Validation.
 Workflow: `feature/*` branches; merge to `main` = deploy; put doc updates on the branch (one pipeline run).
