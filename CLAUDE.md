@@ -41,6 +41,17 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
   for rules (authoritative, per-field errors). Gateway 400s use Problem Details (BAD_REQUEST_BODY gateway response)
 - Java Lambda: plain Java (no framework), mirrors Evently file names (GetUserProfile, UpdateUserProfile,
   Endpoint ≈ IEndpoint, UserRepository ≈ IUserRepository); errors via ApiException → Problem Details
+- `CurrentUser` (users package) = the one place for "signed-in user or 401/404": readers call
+  `CurrentUser.require(event, users)`, conditional writers `throw CurrentUser.notFound(userId)`. Not on
+  UserRepository (data layer, also used by the trigger, where HTTP 404 means nothing)
+- PostConfirmation: missing sub/email → IllegalStateException naming the attribute + userName (Cognito aborts the
+  confirmation); missing given/family name → "" + WARN log (profile still created)
+- Static analysis (5.1): maven-pmd-plugin 3.28.0 with PMD engine 7.30.0 (`pmd.version`; the plugin's default PMD
+  can't read JDK 27 class files: "Unsupported class file major version 71"), small ruleset
+  `services/user-api/pmd-ruleset.xml` (unused private fields/methods/locals/params/assignments, unused imports,
+  empty catch), `check` in `process-test-classes` → fails `mvn package` (and the pipeline) before the tests.
+  Only provably unused PRIVATE code is flagged; package-private dead code needs a human/SonarQube.
+  The `jrt-fs.jar` auxClasspath warning locally is harmless (JDK 27 vs target 21)
 - Same JAR, two handlers: ApiHandler (API Gateway) and users.PostConfirmationHandler (Cognito trigger,
   ≈ Evently RegisterUserCommandHandler); shared CDK `javaFunctionProps`
 - DynamoDB items: `USER#<sub>/PROFILE` only. Written by PostConfirmation via PutItem + attribute_not_exists
@@ -91,7 +102,7 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
 - Pipeline (CDK Pipelines, infra/lib/pipeline-stack.ts, config in infra/config/pipeline.ts):
   - Source: GitHub bappi2/user-management-aws `main` via CodeConnections (GitHub App, no token in AWS)
   - Synth: CodeBuild STANDARD_7_0, runtime-versions nodejs 22 + corretto21; subshell commands
-    `(cd apps/web && npm ci && npm run build)`, `(cd services/user-api && mvn -B package)` (13 tests gate the deploy),
+    `(cd apps/web && npm ci && npm run build)`, `(cd services/user-api && mvn -B package)` (JUnit tests + PMD gate the deploy),
     `(cd infra && npm ci && npx cdk synth)`; primaryOutputDirectory infra/cdk.out
   - Pipeline type V2, crossAccountKeys false (one account, no KMS key), self-mutating (UpdatePipeline stage)
   - Stages: beta (post: SmokeTest) → prod (pre: ManualApprovalStep PromoteToProd, post: SmokeTest)
@@ -232,9 +243,15 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
 - 4.3d: tutorialVersion on User, GET /me field, PUT /v1/users/me/tutorial (upward-only conditional update, model);
   22 JUnit tests; diff reviewed (additions only). Deployed beta + prod; curl test on beta (0 → PUT 2 → PUT 1 no-op
   → 2; 0 / 2.5 / {} rejected by the gateway model)
-- 4.4a–c (local, `feature/4.4-frontend-tiers`): MeProvider + tier badge; ProPage + UpgradePrompt + locked sidebar
-  item (downgrade while signed in → prompt, stays signed in); tutorial overlay + Replay. Quotas skipped (no real
-  feature to meter yet)
+- 4.4a–c: MeProvider + tier badge; ProPage + UpgradePrompt + locked sidebar item (downgrade while signed in →
+  prompt, stays signed in); tutorial overlay + Replay. Quotas skipped (no real feature to meter yet). Deployed beta +
+  prod (same asset hash); hosted beta test passed: umtest2 PRO, Google user FREE + upgrade prompt, fresh umtest3
+  sees the tour once. **Phase 4 done**
+
+- 5.1: Cleanup: PMD gate added (found 9 leftovers: unused imports, private `EMAIL`, 2-arg `log`), commented-out code
+  and the old transactional insert removed, `emailPk` removed by hand, javadocs fixed, `CurrentUser` helper in all
+  5 endpoints, PostConfirmation null checks (+2 tests written first, failed, then fixed); 24 JUnit tests.
+  `cdk diff` reviewed: only JAR hash + Lambda Versions + `live` aliases
 
 ## Phase 4 plan (reusable starter for a future app)
 Public landing page, social login, user tiers, sidebar for signed-in pages.
@@ -272,13 +289,15 @@ One `feature/*` branch each, in this order. Item numbers refer to the review.
 - 5.4 docs/dynamodb.md: access-pattern tables + the 10 rules, linked from CLAUDE.md (P1 tutorial already built)
 - 5.5 Observability (13–14): API access logs (JSON), X-Ray, alarms → SNS; `Cache-Control: no-store` on API responses
 - 5.6 Infra tests (15): Template.fromStack assertions (retention, IAM actions, authorizer on every method, CORS)
+- 5.6b Code quality (user's request): SpotBugs + FindSecBugs as a Maven plugin (free, gates `mvn package` like PMD);
+  SonarQube (user has used it before): SonarQube Cloud is free for PUBLIC repos only, self-hosted needs a server
+  (cost) → check repo visibility first. PMD (dead code, small ruleset) is added in 5.1
 - 5.7 Template (12, 16): `appName` in config for every name, OpenAPI export, "New project" checklist in README
 - 5.8 Before real users: account linking, root user → Identity Center, USER_PASSWORD_AUTH only on beta (20),
   retainData/PITR/deletionProtection on prod (21), reproducible JAR (22)
 Already done from the review: frontend 403 Tier.Required fix (4.4a), tutorialVersion P1 (4.3d)
 
 ## Current step
-4.4a–c on branch `feature/4.4-frontend-tiers` (tested locally): fix ESLint set-state-in-effect in MeProvider,
-commit + push, test on hosted beta (PRO/FREE badge, ProPage, tutorial for a fresh user, CSP), approve prod.
-Then Phase 5 (5.1 Cleanup first).
+Phase 5, step 5.1 Cleanup on branch `feature/5.1-cleanup`: code done, build green, diff reviewed → commit, merge,
+deploy (beta, approve prod). Next: 5.2 Errors (see Phase 5 plan).
 Workflow: `feature/*` branches; merge to `main` = deploy; put doc updates on the branch (one pipeline run).

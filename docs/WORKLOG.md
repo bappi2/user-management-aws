@@ -552,9 +552,32 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 - src/tutorial/steps.ts (content + CURRENT_TUTORIAL_VERSION = 1), `<Tutorial>` overlay (role=dialog), Done and Skip
   save via PUT → reload, Replay doesn't save. umtest2 never sees it (stored 2 ≥ 1: upward-only by design)
 
+### 4.4: Deploy
+- Lint fix committed (eslint clean). Beta asset `index-sdHKYweq.js` = local build. Hosted beta: umtest2 PRO badge +
+  Pro page, Google user FREE + 🔒 + upgrade prompt, fresh `+umtest3` sign-up sees the tour, Done → gone after reload.
+  Prod approved. **Phase 4 done** (landing, password + Google sign-in, tiers, gated page, tutorial, sidebar app)
+
 ### Review: best practices (Nov 24)
 - External review of main: error consistency, validation limits, template naming, observability, infra tests,
   DynamoDB access patterns. Turned into the Phase 5 plan in CLAUDE.md
+
+### 5.1: Cleanup + PMD
+- PMD as a build gate: `pmd-ruleset.xml` (7 rules: unused private field/method, unused local/parameter/assignment,
+  unused import, empty catch) + maven-pmd-plugin `check` in `process-test-classes`. First run with plugin 3.26.0
+  crashed: "Unsupported class file major version 71" (its PMD 7.7 reads the JDK's own classes; local JDK is 27).
+  Fix: plugin 3.28.0 + PMD engine 7.30.0 as plugin dependencies (`pmd.version`; ASM 9.11 knows Java 27)
+- PMD found 9 leftovers: unused 2-arg `log` in ApiHandler, 4 imports + private `EMAIL` in DynamoDbUserRepository
+  (from the old transactional insert), unused imports in GetMe / UpdateTutorialProgress. `emailPk` (package-private)
+  wasn't flagged: removed by hand
+- Removed commented-out code (ApiHandler, old transactional insert, CDK `//const integration`); fixed javadocs
+  (Endpoint example route, UserRepository.insert, RequestIdentity)
+- `CurrentUser.require(event, users)` (401/404) in GetMe, GetUserProfile, GetProDemo; `CurrentUser.notFound(userId)`
+  in UpdateUserProfile, UpdateTutorialProgress → "Users.NotFound" exists once
+- PostConfirmation: `required()` (sub/email → IllegalStateException with userName) and `optional()` (names → "" +
+  WARN); `log(context, LogLevel, msg)`. The 2 new tests were written first and failed (NPE, null name) before the fix
+- 24 JUnit tests green. `cdk diff`: only JAR S3Key, new Lambda Versions, `live` aliases (both functions)
+- Mistakes: deleting a javadoc line took the interface's `{` with it; a stray `ß` (Option+S); PMD dependencies
+  pasted into the shade plugin (duplicate `<executions>`); pom replaced but not saved → same error again
 
 ---
 
@@ -608,6 +631,12 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 45. Frontend tier checks are UX only (DevTools can change them); the server check is the lock
 46. User-specific context belongs below the auth guard (unmounts on sign-out), not in a global provider
 47. The pipeline doesn't lint: `npx tsc -b && npx eslint src` before pushing frontend changes
+48. A long stack trace hides its cause at the top: grep for `Caused by` / `Exception:` (e.g. PMD "major version 71")
+49. A plugin's `<dependencies>` go inside THAT `<plugin>` (after `<configuration>`); the first `</configuration>` in a
+    pom may belong to another plugin
+50. PMD only flags provably unused PRIVATE members; package-private dead code (`emailPk`) needs a human check
+51. Write the test first and watch it fail: proves the test checks something (2 failures → fix → green)
+52. Option+S on a Mac types `ß`: an `<identifier> expected` at a closing brace may be an invisible-ish stray character
 
 ---
 
@@ -665,5 +694,4 @@ aws apigateway create-deployment --rest-api-id <id> --stage-name beta
 
 ## Next
 
-Push 4.4a–c, test on hosted beta, approve prod (Phase 4 done). Then Phase 5, starting with 5.1 Cleanup. See
-CLAUDE.md "Current step" and "Phase 5 plan".
+Phase 5: 5.1 Cleanup done (merge + deploy), then 5.2 Errors. See CLAUDE.md "Current step" and "Phase 5 plan".
