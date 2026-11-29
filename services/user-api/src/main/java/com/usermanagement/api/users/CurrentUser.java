@@ -17,6 +17,7 @@ public final class CurrentUser {
 
     /** Same 404 for endpoints that don't load the user first (conditional updates). */
     public static ApiException notFound(String userId) {
-        return ApiException.notFound("Users.NotFound", "The user with the identifier " + userId + " not found");
+                return ApiException.notFound("Users.NotFound", "User not found",
+                "The user with the identifier " + userId + " not found");
     }
 }

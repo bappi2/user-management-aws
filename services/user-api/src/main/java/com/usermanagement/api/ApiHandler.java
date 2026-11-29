@@ -67,19 +67,20 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
 
         Endpoint endpoint = routes.get(routeKey);
         if (endpoint == null) {
-            return HttpResponses.problem(ApiException.notFound("Route.NotFound", "No handler for " + routeKey));
+            return HttpResponses.problem(
+                    ApiException.notFound("Route.NotFound", "Route not found", "No handler for " + routeKey), requestId);
         }
 
         try {
             return endpoint.handle(event);
         } catch (ApiException e) {
-            return HttpResponses.problem(e);
+            return HttpResponses.problem(e, requestId);
         } catch (RuntimeException e) {
             var trace = new java.io.StringWriter();
             e.printStackTrace(new java.io.PrintWriter(trace));
             log(context, LogLevel.ERROR, "Unhandled error for " + routeKey + "\n" + trace);
 
-            return HttpResponses.problem(new ApiException(500, "Server.Error", "Unexpected error", null));
+            return HttpResponses.problem(ApiException.serverError(), requestId);
         }
 
     }

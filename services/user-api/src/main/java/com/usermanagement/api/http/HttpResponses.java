@@ -18,10 +18,11 @@ public final class HttpResponses {
         return new APIGatewayProxyResponseEvent().withStatusCode(204).withBody("");
     }
 
-    public static APIGatewayProxyResponseEvent problem(ApiException e) {
+    public static APIGatewayProxyResponseEvent problem(ApiException e, String requestId) {
         return new APIGatewayProxyResponseEvent()
                 .withStatusCode(e.status())
                 .withHeaders(Map.of("Content-Type", "application/problem+json"))
-                .withBody(Json.write(e.toProblemDetails()));
+                .withBody(Json.write(e.toProblemDetails(requestId)));
     }
+
 }

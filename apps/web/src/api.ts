@@ -10,9 +10,17 @@ export type Tier = 'FREE' | 'PRO';
 export type Me = Profile & { tier: Tier; tutorialVersion: number };
 
 
-/** Same shapes as the Java ProblemDetails / FieldError records */
-export type FieldError = { code: string; description: string };
-export type ProblemDetails = { type: string; title: string; status: number; detail?: string; errors?: FieldError[] };
+/** Same shapes as the Java ProblemDetails / FieldError records (and the API Gateway templates) */
+export type FieldError = { field: string; code: string; message: string };
+export type ProblemDetails = {
+  type: string;
+  title: string;          // for humans, may be reworded any time
+  status?: number;        // missing on API Gateway's generic 4xx/5xx: use ApiError.status
+  detail?: string;
+  code?: string;          // stable contract: compare THIS, never the title
+  requestId?: string;     // show it, so a user can report it → search CloudWatch
+  errors?: FieldError[];
+};
 
 export class ApiError extends Error {
   readonly status: number;
@@ -26,15 +34,15 @@ export class ApiError extends Error {
 
   /** 403 Tier.Required from Java: valid user, tier too low → upgrade prompt, NOT sign-in */
   get isTierError(): boolean {
-    return this.status === 403 && this.problem?.title === 'Tier.Required';
+    return this.status === 403 && this.problem?.code === 'Tier.Required';
   }
 
   /** 401 (missing token) or 403 (token rejected) from the Cognito authorizer → sign in again */
   get isAuthError(): boolean {
     return (this.status === 401 || this.status === 403) && !this.isTierError;
   }
-
 }
+
 
 type Options = { method?: 'GET' | 'PUT'; body?: unknown };
 

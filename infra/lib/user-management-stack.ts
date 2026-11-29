@@ -325,50 +325,37 @@ export class UserManagementStack extends Stack {
     });
 
 
-    // Return validation errors as Problem Details, like the Lambda does
-    api.addGatewayResponse('BadRequestBody', {
-      type: apigw.ResponseType.BAD_REQUEST_BODY,
-      statusCode: '400',
-      responseHeaders: { 'Content-Type': "'application/problem+json'", 
-        'Access-Control-Allow-Origin': "'*'",
-      },
-      templates: {
-        'application/json':
-          '{"type":"about:blank","title":"Request.ValidationFailed","status":400,"detail":$context.error.messageString}',
-      },
-    });
-        api.addGatewayResponse('Unauthorized', {
-      type: apigw.ResponseType.UNAUTHORIZED,
-      statusCode: '401',
-      responseHeaders: { 'Content-Type': "'application/problem+json'", 
-        'Access-Control-Allow-Origin': "'*'",
-      },
-      templates: {
-        'application/json':
-          '{"type":"about:blank","title":"Auth.Unauthorized","status":401,"detail":$context.error.messageString}',
-      },
-    });
+    // Errors API Gateway answers itself (before/without Java): same Problem Details shape as Java.
+    // $context.requestId = the Lambda's getRequestContext().getRequestId() → one ID to search in CloudWatch.
+    // CORS: '*' so the browser can read the error (no credentials are sent with these responses).
+    const problem = (code: string, title: string, status?: number) =>
+      `{"type":"about:blank","title":"${title}",${status ? `"status":${status},` : ''}"code":"${code}",` +
+      `"detail":$context.error.messageString,"requestId":"$context.requestId"}`;
 
-    api.addGatewayResponse('AccessDenied', {
-      type: apigw.ResponseType.ACCESS_DENIED,
-      statusCode: '403',
-      responseHeaders: { 'Content-Type': "'application/problem+json'", 
-        'Access-Control-Allow-Origin': "'*'",
-      },
-      templates: {
-        'application/json':
-          '{"type":"about:blank","title":"Auth.Forbidden","status":403,"detail":$context.error.messageString}',
-      },
-    });
-    // Every other API Gateway error (429 throttling, unknown route, 5xx): readable by the browser
-    api.addGatewayResponse('Default4xx', {
-      type: apigw.ResponseType.DEFAULT_4XX,
-      responseHeaders: { 'Access-Control-Allow-Origin': "'*'" },
-    });
-    api.addGatewayResponse('Default5xx', {
-      type: apigw.ResponseType.DEFAULT_5XX,
-      responseHeaders: { 'Access-Control-Allow-Origin': "'*'" },
-    });
+    const gatewayProblem = (id: string, type: apigw.ResponseType, code: string, title: string, status?: number) =>
+      api.addGatewayResponse(id, {
+        type,
+        statusCode: status ? String(status) : undefined,   // undefined = keep API Gateway's status (DEFAULT_4XX/5XX)
+        responseHeaders: {
+          'Content-Type': "'application/problem+json'",
+          'Access-Control-Allow-Origin': "'*'",
+        },
+        templates: { 'application/json': problem(code, title, status) },
+      });
+
+    // Same construct IDs as before → updated in place
+    gatewayProblem('BadRequestBody', apigw.ResponseType.BAD_REQUEST_BODY, 'Request.ValidationFailed', 'Invalid request body', 400);
+    gatewayProblem('Unauthorized', apigw.ResponseType.UNAUTHORIZED, 'Auth.Unauthorized', 'Not signed in', 401);
+    gatewayProblem('AccessDenied', apigw.ResponseType.ACCESS_DENIED, 'Auth.Forbidden', 'Access denied', 403);
+    gatewayProblem('Default4xx', apigw.ResponseType.DEFAULT_4XX, 'Request.Failed', 'Request failed');
+    gatewayProblem('Default5xx', apigw.ResponseType.DEFAULT_5XX, 'Server.Error', 'Something went wrong');
+
+    // New: specific cases with their own code (otherwise they'd only get the generic default)
+    gatewayProblem('MissingAuthToken', apigw.ResponseType.MISSING_AUTHENTICATION_TOKEN, 'Route.NotFound', 'Route not found', 404);
+    gatewayProblem('Throttled', apigw.ResponseType.THROTTLED, 'Request.Throttled', 'Too many requests', 429);
+    gatewayProblem('RequestTooLarge', apigw.ResponseType.REQUEST_TOO_LARGE, 'Request.TooLarge', 'Request too large', 413);
+    gatewayProblem('IntegrationTimeout', apigw.ResponseType.INTEGRATION_TIMEOUT, 'Server.Timeout', 'Request timed out', 504);
+
 
     const integration = new apigw.LambdaIntegration(liveAlias);
 

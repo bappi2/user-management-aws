@@ -11,16 +11,16 @@ public final class Json {
 
     public static <T> T read(String body, Class<T> type) {
         if (body == null || body.isBlank()) {
-            throw ApiException.badRequest("Request.EmptyBody", "Request body is required");
+            throw ApiException.badRequest("Request.EmptyBody", "Request body required", "Request body is required");
         }
         try {
             T value = MAPPER.readValue(body, type);
             if (value == null) {
-                throw ApiException.badRequest("Request.EmptyBody", "Request body is required");
+                throw ApiException.badRequest("Request.EmptyBody", "Request body required", "Request body is required");
             }
             return value;
         } catch (JsonProcessingException e) {
-            throw ApiException.badRequest("Request.InvalidJson", "Body must be valid JSON with the expected fields");
+            throw ApiException.badRequest("Request.InvalidJson", "Invalid JSON", "Body must be valid JSON with the expected fields");
         }
     }
 

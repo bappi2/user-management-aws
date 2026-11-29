@@ -6,9 +6,10 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.usermanagement.api.http.Json;
-import com.usermanagement.api.users.User;
 import com.usermanagement.api.users.Tier;
+import com.usermanagement.api.users.User;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -26,6 +27,8 @@ class ApiHandlerTest {
         users.insert(new User(PRO_USER_ID, "pat@example.com", "Pat", "Pro", Tier.PRO, 0));
         handler = new ApiHandler(users);
     }
+
+    // --- profile ---------------------------------------------------------------
 
     @Test
     void profileWithoutIdentityReturns401() {
@@ -45,7 +48,16 @@ class ApiHandlerTest {
         var response = call("GET", "/v1/users/profile", null, "someone-else");
 
         assertEquals(404, response.getStatusCode());
-        assertEquals("Users.NotFound", body(response).get("title").asText());
+        assertEquals("Users.NotFound", body(response).get("code").asText());
+    }
+
+    @Test
+    void problemHasReadableTitleStableCodeAndRequestId() throws Exception {
+        var problem = body(call("GET", "/v1/users/profile", null, "no-such-user"));
+
+        assertEquals("User not found", problem.get("title").asText());
+        assertEquals("Users.NotFound", problem.get("code").asText());
+        assertEquals("test-request", problem.get("requestId").asText());   // set by the call() helper
     }
 
     @Test
@@ -64,6 +76,7 @@ class ApiHandlerTest {
 
         assertEquals(400, response.getStatusCode());
         assertEquals(2, body(response).get("errors").size());
+        assertEquals("firstName", body(response).get("errors").get(0).get("field").asText());
     }
 
     @Test
@@ -71,7 +84,7 @@ class ApiHandlerTest {
         var response = call("PUT", "/v1/users/profile", "not json", USER_ID);
 
         assertEquals(400, response.getStatusCode());
-        assertEquals("Request.InvalidJson", body(response).get("title").asText());
+        assertEquals("Request.InvalidJson", body(response).get("code").asText());
     }
 
     @Test
@@ -79,9 +92,12 @@ class ApiHandlerTest {
         var response = call("POST", "/v1/users/register", "{}", null);
 
         assertEquals(404, response.getStatusCode());
-        assertEquals("Route.NotFound", body(response).get("title").asText());
+        assertEquals("Route.NotFound", body(response).get("code").asText());
     }
-        @Test
+
+    // --- me + tiers ------------------------------------------------------------
+
+    @Test
     void meReturnsTier() throws Exception {
         var response = call("GET", "/v1/users/me", null, USER_ID);
 
@@ -94,7 +110,7 @@ class ApiHandlerTest {
         var response = call("GET", "/v1/demo/pro", null, USER_ID);
 
         assertEquals(403, response.getStatusCode());
-        assertEquals("Tier.Required", body(response).get("title").asText());
+        assertEquals("Tier.Required", body(response).get("code").asText());
     }
 
     @Test
@@ -103,6 +119,9 @@ class ApiHandlerTest {
 
         assertEquals(200, response.getStatusCode());
     }
+
+    // --- tutorial --------------------------------------------------------------
+
     @Test
     void tutorialVersionStartsAtZero() throws Exception {
         assertEquals(0, body(call("GET", "/v1/users/me", null, USER_ID)).get("tutorialVersion").asInt());
@@ -121,11 +140,33 @@ class ApiHandlerTest {
         var response = call("PUT", "/v1/users/me/tutorial", "{\"version\":0}", USER_ID);
 
         assertEquals(400, response.getStatusCode());
-        assertEquals("Validation.Failed", body(response).get("title").asText());
+        assertEquals("Validation.Failed", body(response).get("code").asText());
     }
 
+    // --- CORS ------------------------------------------------------------------
 
-    // --- helpers -------------------------------------------------------------
+    @Test
+    void allowedOriginGetsCorsHeader() {
+        var users = new InMemoryUserRepository();
+        users.insert(new User(USER_ID, "jane@example.com", "Jane", "Doe", Tier.FREE, 0));
+        var corsHandler = new ApiHandler(users, Set.of("http://localhost:5173"));
+
+        var response = corsHandler.handleRequest(profileRequestWithOrigin("http://localhost:5173"), null);
+
+        assertEquals("http://localhost:5173", response.getHeaders().get("Access-Control-Allow-Origin"));
+        assertEquals("Origin", response.getHeaders().get("Vary"));
+    }
+
+    @Test
+    void unknownOriginGetsNoCorsHeader() {
+        var corsHandler = new ApiHandler(new InMemoryUserRepository(), Set.of("http://localhost:5173"));
+
+        var response = corsHandler.handleRequest(profileRequestWithOrigin("https://evil.example"), null);
+
+        assertEquals(null, response.getHeaders().get("Access-Control-Allow-Origin"));
+    }
+
+    // --- helpers ---------------------------------------------------------------
 
     private APIGatewayProxyResponseEvent call(String method, String resource, String body, String userId) {
         var context = new APIGatewayProxyRequestEvent.ProxyRequestContext();
@@ -141,31 +182,6 @@ class ApiHandlerTest {
         return handler.handleRequest(event, null);
     }
 
-    private static JsonNode body(APIGatewayProxyResponseEvent response) throws Exception {
-        return Json.MAPPER.readTree(response.getBody());
-    }
-        @Test
-    void allowedOriginGetsCorsHeader() {
-        var users = new InMemoryUserRepository();
-        users.insert(new User(USER_ID, "jane@example.com", "Jane", "Doe", Tier.FREE, 0));
-        var corsHandler = new ApiHandler(users, java.util.Set.of("http://localhost:5173"));
-
-        var event = profileRequestWithOrigin("http://localhost:5173");
-        var response = corsHandler.handleRequest(event, null);
-
-        assertEquals("http://localhost:5173", response.getHeaders().get("Access-Control-Allow-Origin"));
-        assertEquals("Origin", response.getHeaders().get("Vary"));
-    }
-
-    @Test
-    void unknownOriginGetsNoCorsHeader() {
-        var corsHandler = new ApiHandler(new InMemoryUserRepository(), java.util.Set.of("http://localhost:5173"));
-
-        var response = corsHandler.handleRequest(profileRequestWithOrigin("https://evil.example"), null);
-
-        assertEquals(null, response.getHeaders().get("Access-Control-Allow-Origin"));
-    }
-
     private static APIGatewayProxyRequestEvent profileRequestWithOrigin(String origin) {
         var context = new APIGatewayProxyRequestEvent.ProxyRequestContext();
         context.setRequestId("test-request");
@@ -177,4 +193,7 @@ class ApiHandlerTest {
                 .withRequestContext(context);
     }
 
+    private static JsonNode body(APIGatewayProxyResponseEvent response) throws Exception {
+        return Json.MAPPER.readTree(response.getBody());
+    }
 }

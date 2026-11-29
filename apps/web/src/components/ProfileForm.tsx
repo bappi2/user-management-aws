@@ -1,10 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, getProfile, updateProfile, type FieldError, type Profile } from '../api';
 
+type ErrorState = {
+  message: string | null;
+  requestId: string | null;
+  fieldErrors: FieldError[];
+  sessionExpired: boolean;
+};
 
-type ErrorState = { message: string | null; fieldErrors: FieldError[]; sessionExpired: boolean };
-
-const NO_ERROR: ErrorState = { message: null, fieldErrors: [], sessionExpired: false };
+const NO_ERROR: ErrorState = { message: null, requestId: null, fieldErrors: [], sessionExpired: false };
 
 /** Turn anything thrown into what the screen should show. */
 function toErrorState(e: unknown): ErrorState {
@@ -13,12 +17,18 @@ function toErrorState(e: unknown): ErrorState {
       return { ...NO_ERROR, sessionExpired: true };
     }
     return {
-      message: `${e.problem?.title ?? `HTTP ${e.status}`}: ${e.message}`,
+      message: e.problem?.title ?? `Request failed (HTTP ${e.status})`,
+      requestId: e.problem?.requestId ?? null,
       fieldErrors: e.problem?.errors ?? [],
       sessionExpired: false,
     };
   }
   return { ...NO_ERROR, message: e instanceof Error ? e.message : String(e) };
+}
+
+/** The messages for one input, matched by the JSON field name the API reports. */
+function errorsFor(fieldErrors: FieldError[], field: string): FieldError[] {
+  return fieldErrors.filter((fieldError) => fieldError.field === field);
 }
 
 type Props = {
@@ -81,6 +91,9 @@ export function ProfileForm({ onSessionExpired }: Props) {
     return <p className="hint">Loading profile…</p>;
   }
 
+  const firstNameErrors = errorsFor(errorState.fieldErrors, 'firstName');
+  const lastNameErrors = errorsFor(errorState.fieldErrors, 'lastName');
+
   return (
     <form className="form" onSubmit={handleSave}>
       <h2>Your profile</h2>
@@ -89,21 +102,24 @@ export function ProfileForm({ onSessionExpired }: Props) {
       {/* No `required` here on purpose: lets you see the API's own validation in action */}
       <label>
         First name
-        <input value={firstName} onChange={(e) => setFirstName(e.target.value)} autoComplete="given-name" />
+        <input value={firstName} onChange={(e) => setFirstName(e.target.value)} autoComplete="given-name"
+               aria-invalid={firstNameErrors.length > 0} />
       </label>
+      {firstNameErrors.map((fieldError) => (
+        <p key={fieldError.code} className="error">{fieldError.message}</p>
+      ))}
+
       <label>
         Last name
-        <input value={lastName} onChange={(e) => setLastName(e.target.value)} autoComplete="family-name" />
+        <input value={lastName} onChange={(e) => setLastName(e.target.value)} autoComplete="family-name"
+               aria-invalid={lastNameErrors.length > 0} />
       </label>
+      {lastNameErrors.map((fieldError) => (
+        <p key={fieldError.code} className="error">{fieldError.message}</p>
+      ))}
 
       {errorState.message && <p className="error">{errorState.message}</p>}
-      {errorState.fieldErrors.length > 0 && (
-        <ul className="error">
-          {errorState.fieldErrors.map((fieldError) => (
-            <li key={fieldError.code}>{fieldError.description}</li>
-          ))}
-        </ul>
-      )}
+      {errorState.requestId && <p className="hint">Request ID: {errorState.requestId}</p>}
       {saved && <p className="info">Saved.</p>}
 
       <button type="submit" disabled={busy || !profile}>{busy ? 'Saving…' : 'Save'}</button>

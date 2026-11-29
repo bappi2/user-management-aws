@@ -29,7 +29,7 @@ public final class UpdateTutorialProgress implements Endpoint {
         String userId = RequestIdentity.requireUserId(event);
 
         Request request = Json.read(event.getBody(), Request.class);
-        new Validation().atLeast("Version", request.version(), 1).throwIfInvalid();
+        new Validation().atLeast("version", "Version", request.version(), 1).throwIfInvalid();
 
         if (!users.raiseTutorialVersion(userId, request.version())) {
             throw CurrentUser.notFound(userId);
