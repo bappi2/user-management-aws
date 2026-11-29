@@ -28,7 +28,9 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
 - AWS account comes from env var USER_MGMT_ACCOUNT (set in ~/.zshrc; validated as 12 digits in environments.ts).
   The pipeline passes it to CodeBuild (`env: { USER_MGMT_ACCOUNT: this.account }`)
 - Config pattern: infra/config/types.ts + environments.ts (stage, env, retainData, pointInTimeRecovery, lambda, api, web.allowedOrigins)
-- DynamoDB single-table design: table `usermanagement-${stage}`, keys pk/sk, GSI1 (gsi1pk/gsi1sk), PAY_PER_REQUEST
+- DynamoDB single-table design: table `usermanagement-${stage}`, keys pk/sk, GSI1 (gsi1pk/gsi1sk), PAY_PER_REQUEST.
+  Access patterns + the 10 rules for adding one: [docs/dynamodb.md](docs/dynamodb.md) (add the row BEFORE coding)
+- Names: max 100 chars (5.3): gateway model `maxLength: 100` + Java `Validation.maxLength` (`Validation.TooLong`)
 - No VPC (DynamoDB is reached over IAM + HTTPS)
 - Everything destroyable while learning (RemovalPolicy.DESTROY, retainData false)
 - Tags: Project, Developer, ManagedBy, Stage
@@ -74,7 +76,9 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
   config.json carries `oauthDomain` (no https://)
 - Trigger: SnapStart + alias + read-only priming; timeout 5s (Cognito limit). Admin-created users don't fire it
 - IAM narrowed: API fn GetItem+UpdateItem; trigger fn PutItem+GetItem
-- Authorizer errors: missing token → 401 (UNAUTHORIZED), invalid token → 403 (ACCESS_DENIED); both Problem Details.
+- Authorizer errors: missing OR malformed token → 401 (UNAUTHORIZED), parseable but invalid/expired token → 403
+  (ACCESS_DENIED); both Problem Details (sent as application/json: API Gateway ignores a Content-Type header on
+  gateway responses). Gateway-error requestIds aren't in Lambda logs (needs access logs, 5.5).
   Frontend must treat 401 and 403 from /profile as "sign in again". Exception (4.3): 403 with code `Tier.Required`
   comes from Java (valid user, tier too low) → show upgrade prompt, not sign-in
 - Error shape (5.2, full list in [docs/errors.md](docs/errors.md)): Problem Details + `code` (stable contract,
@@ -266,7 +270,11 @@ Pipeline in the console (reference, Nov 2026): Source → Build (Synth) → Upda
   responses with the same shape via `gatewayProblem` (unknown path 403 → 404 Route.NotFound; 429/413/504 + defaults
   now problem+json); frontend compares `code`, ProfileForm shows per-field errors + requestId; docs/errors.md.
   Removed unused `conflict()`, `email()`, `minLength()`. 25 JUnit tests. Diff reviewed: 5 gateway responses
-  updated, 4 added, API Deployment, Lambda versions
+  updated, 4 added, API Deployment, Lambda versions. Deployed beta + prod (da5d66b, asset index-C_b44jZF.js).
+  Beta test: 401/404 shape via curl, "Invalid request body" + Request ID in the form, downgrade-while-signed-in →
+  server 403 Tier.Required → upgrade prompt + badge FREE, still signed in (umtest2 restored to PRO)
+- 5.3 slim: names max 100 chars (gateway model + Java `maxLength`, `Validation.TooLong`, boundary test 101);
+  26 JUnit tests. 5.4: docs/dynamodb.md (items, AP1–AP6, planned P2–P6, 10 rules, cost)
 
 ## Phase 4 plan (reusable starter for a future app)
 Public landing page, social login, user tiers, sidebar for signed-in pages.
@@ -293,27 +301,35 @@ Public landing page, social login, user tiers, sidebar for signed-in pages.
 
 ## Phase 5 plan (hardening + template readiness; from the Nov 24 best-practices review)
 One `feature/*` branch each, in this order. Item numbers refer to the review.
+**Scope (decided Nov 28, trimmed same day):** user starts a NEW project right after Phase 5 → finish ASAP with only
+what a new project needs: 5.1 ✅, 5.2 ✅, 5.3 SLIM (maxLength only), 5.4, 5.7 = end of Phase 5.
+DEFERRED (do in the new project when needed): 5.5, 5.6, 5.6b, 5.8 (5.8 before real users), and the rest of 5.3.
 - 5.1 Cleanup (17–19): dead/commented code, unused imports/emailPk, outdated javadocs; `requireUser` helper for
   find-or-404 (GetUserProfile, GetMe, GetProDemo); PostConfirmation null checks with a readable log line
 - 5.2 Errors (1–5): docs/errors.md code list; Problem Details with readable `title` + `code` + `requestId`
   (API Gateway `getRequestContext().getRequestId()` = `$context.requestId`); FieldError(field, code, message) with
   JSON names; problem+json templates on DEFAULT_4XX/5XX (429/504/413). Java + gateway + api.ts in ONE branch
   (frontend switches from `title` to `code`, e.g. isTierError). Optional 405 (6)
-- 5.3 Validation (7–11): maxLength 100 on names (model + Java), 415 for non-JSON bodies, pattern `\S`, control chars
-  in Java (`\p{Cc}` in a gateway model: test on beta first), optional unknown-property field error
-- 5.4 docs/dynamodb.md: access-pattern tables + the 10 rules, linked from CLAUDE.md (P1 tutorial already built)
-- 5.5 Observability (13–14): API access logs (JSON), X-Ray, alarms → SNS; `Cache-Control: no-store` on API responses
-- 5.6 Infra tests (15): Template.fromStack assertions (retention, IAM actions, authorizer on every method, CORS)
-- 5.6b Code quality (user's request): SpotBugs + FindSecBugs as a Maven plugin (free, gates `mvn package` like PMD);
+- 5.3 SLIM Validation (7): maxLength 100 on names (gateway model + Java `maxLength`). DEFERRED rest (8–11): 415 for
+  non-JSON bodies, pattern `\S`, control chars in Java (`\p{Cc}` in a gateway model: test on beta first),
+  optional unknown-property field error
+- 5.4 docs/dynamodb.md: access-pattern tables + the 10 rules, linked from CLAUDE.md (P1 tutorial already built).
+  Claude writes it; rides on the 5.3 branch (one pipeline run)
+- 5.5 (DEFERRED) Observability (13–14): API access logs (JSON), X-Ray, alarms → SNS; `Cache-Control: no-store` on API responses
+- 5.6 (DEFERRED) Infra tests (15): Template.fromStack assertions (retention, IAM actions, authorizer on every method, CORS)
+- 5.6b (DEFERRED) Code quality (user's request): SpotBugs + FindSecBugs as a Maven plugin (free, gates `mvn package` like PMD);
   SonarQube (user has used it before): SonarQube Cloud is free for PUBLIC repos only, self-hosted needs a server
   (cost) → check repo visibility first. PMD (dead code, small ruleset) is added in 5.1
-- 5.7 Template (12, 16): `appName` in config for every name, OpenAPI export, "New project" checklist in README
-- 5.8 Before real users: account linking, root user → Identity Center, USER_PASSWORD_AUTH only on beta (20),
+- 5.7 Template (12, 16): `appName` in config for every name, OpenAPI export, "New project" checklist in README.
+  LAST step of Phase 5. Existing resource names must stay identical for this project (`cdk diff`: no replacement of
+  table / user pool / bucket / distribution)
+- 5.8 (DEFERRED, before real users) account linking, root user → Identity Center, USER_PASSWORD_AUTH only on beta (20),
   retainData/PITR/deletionProtection on prod (21), reproducible JAR (22)
 Already done from the review: frontend 403 Tier.Required fix (4.4a), tutorialVersion P1 (4.3d)
 
 ## Current step
-Phase 5, 5.2 Errors on `feature/5.2-errors`: Java + gateway + frontend done (25 tests, lint clean, diff reviewed),
-docs/errors.md written → commit, merge, deploy, test on beta (curl the error cases + profile form), approve prod.
-Next: 5.3 Validation.
+Phase 5 (trimmed): 5.3 slim + 5.4 doc on `feature/5.3-validation` (code done, 26 tests) → diff, commit, deploy,
+beta check (101-char name → 400) → 5.7 Template = end of Phase 5, then the user starts a new project. Open cosmetic check
+from 5.2: field errors under the inputs (a space in each name on the hosted profile page).
+Uncommitted doc edits on main (scope decision) ride along on the next feature branch.
 Workflow: `feature/*` branches; merge to `main` = deploy; put doc updates on the branch (one pipeline run).

@@ -610,8 +610,27 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 
 ### 5.2d: Docs
 - docs/errors.md: shape, every code (Java + gateway) with status/title/where, frontend rules, "adding a new error"
+
+### 5.2: Deploy + test
+- da5d66b, pipeline 9adb580b: beta + prod SmokeTests passed; both serve `index-C_b44jZF.js`
+- curl (beta + prod): no token → 401 Auth.Unauthorized with title + requestId; `/v1/typo` → 404 Route.NotFound
+  (was 403). Found: Content-Type stays application/json on gateway errors; malformed token → 401, not 403
+- Hosted beta: empty names → "Invalid request body" + Request ID (gateway model). Tier test: a FREE user on the
+  Pro page proves nothing (hasTier shows the prompt WITHOUT calling the API). Real test = umtest2 PRO → update-item
+  FREE → navigate to the Pro page without reload → server 403 Tier.Required → prompt + badge FREE, still signed in
+  (isTierError via `code` works). Restored PRO (UI shows it after a reload: /me is loaded once per visit)
 - Mistakes: deleting a javadoc line took the interface's `{` with it; a stray `ß` (Option+S); PMD dependencies
   pasted into the shade plugin (duplicate `<executions>`); pom replaced but not saved → same error again
+
+### 5.3 slim: Name length
+- Names unbounded before (a 1 MB name passes the gateway; DynamoDB items max 400 KB → would be a 500).
+  `maxLength: 100` in the UpdateProfileRequest model + Java `Validation.maxLength` (measured after trim, null left
+  to notBlank) → field code `Validation.TooLong`. Test at the boundary (101 chars). 26 tests
+- Rest of 5.3 (415, `\S` pattern, control chars, unknown properties) deferred: the new project starts now
+
+### 5.4: docs/dynamodb.md
+- Items, current access patterns AP1–AP6 (AP6 = tutorial, the review's P1), planned P2–P6, the 10 rules,
+  cost note, Map.of 10-pair gotcha. Linked from the CLAUDE.md DynamoDB decision
 
 ---
 
@@ -677,6 +696,10 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 55. REST API answers unknown paths with 403 "Missing Authentication Token" → map MISSING_AUTHENTICATION_TOKEN to 404
 56. "Replace the whole file/class" means including `package` and imports; a missing `package` line = "duplicate class"
 57. A new frontend against an old backend shows the old shape: test error UI after the deploy, not before
+58. API Gateway ignores `gatewayresponse.header.Content-Type`: gateway errors go out as the template's media type
+    (application/json), even though the config shows problem+json (`get-gateway-response` to check)
+59. Cognito authorizer: malformed token (not a parseable JWT) → 401 like a missing one; only a parseable but
+    invalid/expired token → 403
 
 ---
 

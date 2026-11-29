@@ -45,15 +45,18 @@ Field error codes (inside `errors[]`):
 |---|---|---|
 | `Validation.Required` | Missing or blank | `notBlank` (firstName, lastName) |
 | `Validation.TooSmall` | Number below the minimum | `atLeast` (version ≥ 1) |
+| `Validation.TooLong` | Text longer than the maximum (after trim) | `maxLength` (firstName, lastName ≤ 100) |
 
 ### From API Gateway (`infra/lib/user-management-stack.ts`, `gatewayProblem(...)`)
 
-These never reach Java, so they never have `errors[]`.
+These never reach Java, so they never have `errors[]`, and their `requestId` is NOT in the Lambda logs (only API
+access logs would have it: deferred 5.5). They are sent as `Content-Type: application/json`: API Gateway ignores the
+`Content-Type` header parameter on gateway responses and uses the template's media type (body is still Problem Details).
 
 | Code | Status | Title | Gateway response type | When |
 |---|---|---|---|---|
-| `Auth.Unauthorized` | 401 | Not signed in | `UNAUTHORIZED` | No `Authorization` header (Cognito authorizer) |
-| `Auth.Forbidden` | 403 | Access denied | `ACCESS_DENIED` | Invalid / expired token → frontend signs the user in again |
+| `Auth.Unauthorized` | 401 | Not signed in | `UNAUTHORIZED` | No `Authorization` header, or a token the authorizer can't parse (malformed) |
+| `Auth.Forbidden` | 403 | Access denied | `ACCESS_DENIED` | Parseable token that fails verification (expired, wrong pool/signature) |
 | `Request.ValidationFailed` | 400 | Invalid request body | `BAD_REQUEST_BODY` | Body fails the API Gateway model (shape) |
 | `Route.NotFound` | 404 | Route not found | `MISSING_AUTHENTICATION_TOKEN` | Unknown path/method (REST API's default here is a misleading 403) |
 | `Request.Throttled` | 429 | Too many requests | `THROTTLED` | Stage throttling (config `api`) |
