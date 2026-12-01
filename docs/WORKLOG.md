@@ -648,7 +648,30 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   (would have tagged everything `Project=APP.tag`); first fixes not saved
 - README.md (new): overview, build/deploy, OpenAPI export command, "New project from this template" checklist
   (names, account + GitHub, Google sign-in, first deploy, make it yours), before-real-users list
+- Deployed 7585eda (pipeline a17eb471) beta + prod; prod: 401 shape, model maxLength 100, asset index-C_b44jZF.js,
+  Lambda tag Project=user-management (APP.tag = old value)
 - **Phase 5 done** (trimmed): 5.1, 5.2, 5.3 slim, 5.4, 5.7. Deferred: 5.5, 5.6, 5.6b, 5.8, rest of 5.3
+
+### 5.6b + path filter: SpotBugs, SonarQube Cloud, docs-only pushes skip the pipeline
+- Picked up after Phase 5 (Dec 1), branch `feature/5.6b-quality`
+- SpotBugs 4.10.5 (maven plugin 4.10.5.0) + FindSecBugs 1.14.0, `check` in `process-test-classes` (after PMD,
+  before tests): effort Max, threshold Medium. Works on local JDK 27 (no engine override needed, unlike PMD)
+- First run: 10 × `EI_EXPOSE_REP`/`EI_EXPOSE_REP2`. Real: `ApiException.errors` / `ProblemDetails.errors` kept the
+  caller's mutable list → `List.copyOf` (null-safe; record compact constructor). False positive: constructor-injected
+  `users` / `dynamo` → `spotbugs-exclude.xml` (one Match, commented). Result: 0 findings, 26 tests
+- Pipeline trigger (CodePipeline V2 git trigger): `pipeline.buildPipeline()` after the last `addStage`, then
+  `pipeline.pipeline.addTrigger` with the source action (`stages[0].actions[0]`), push filter branch `main` +
+  `filePathsExcludes` = `PIPELINE.skipPaths` (`docs/**`, `*.md`, `**/*.md`). A push runs only if some file is outside
+  these. Images: by folder, not extension (`apps/web` has deployed png/svg; doc images live in `docs/`)
+- `cdk diff UserManagement-Pipeline`: Pipeline `[+] Triggers` + FileAsset2 buildspec (new JAR hash). Nothing else
+- SonarQube Cloud: repo is public → free plan, Automatic Analysis (runs on SonarQube's servers on every GitHub push:
+  no pipeline change, no token, no CodeBuild minutes). Dashboard only; SpotBugs/PMD are the gate
+- SonarQube first analysis (7585eda): Reliability/Maintainability A (0 issues), duplication 0%. 1 Security issue
+  S6252 (web bucket without versioning) → Accepted (won't fix: build output, recreated by every deploy)
+- Dependency risks (21): 15 × jackson-databind 2.18.2 (direct, runtime, ships in the Lambda) → `jackson.version`
+  2.23.0 (26 tests, 0 SpotBugs). Most are polymorphic-typing CVEs we don't use (no default typing / @JsonTypeInfo),
+  but the resource-consumption ones apply to any untrusted JSON. Rest (minimatch, glob, uri-js, picomatch):
+  build-time only (aws-cdk-lib bundled minimatch runs at synth, jest, eslint/ajv, vite) → not shipped, left as is
 
 ---
 
@@ -724,6 +747,11 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 61. `…` (one ellipsis character) is not `..`; type relative paths by hand (macOS may auto-replace three dots)
 62. `cdk diff` without a name only diffs the pipeline stack; stages need `UserManagement-Pipeline/<stage>/UserManagement`
 63. A rename refactor is proven by an EMPTY diff: if a generated name differs by one character, the diff shows it
+64. SpotBugs `EI_EXPOSE_REP2` on an injected dependency is a false positive (exclude it, with a comment); on a `List`
+    field it's real (`List.copyOf`). `List.copyOf(null)` throws: guard with `x == null ? null : …`
+65. Pipeline path filter: exclude by FOLDER (`docs/**`), never by extension (`**/*.png` would also skip a favicon change
+    → the website never updates, silently). The push that adds the trigger still runs (old trigger); test with the next
+    docs-only push
 ---
 
 ## Commands cheat sheet
@@ -780,4 +808,4 @@ aws apigateway create-deployment --rest-api-id <id> --stage-name beta
 
 ## Next
 
-Phase 5 done (trimmed scope). Next: a NEW project from this template (README "New project from this template").
+Phase 5 done (trimmed scope) + 5.6b + path filter. Next: a NEW project from this template (README "New project from this template").

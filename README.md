@@ -6,7 +6,7 @@ Google, user tiers (FREE / PRO) with a gated page, a first-run tutorial, and a s
 | Part | Folder | Stack |
 |---|---|---|
 | Infrastructure + pipeline | `infra/` | AWS CDK (TypeScript), CDK Pipelines: beta → manual approval → prod |
-| API + Cognito trigger | `services/user-api/` | Java 21 Lambda (arm64, SnapStart), plain Java, Maven, PMD gate |
+| API + Cognito trigger | `services/user-api/` | Java 21 Lambda (arm64, SnapStart), plain Java, Maven, PMD + SpotBugs gate |
 | Web app | `apps/web/` | React 19 + Vite + TypeScript, Amplify auth library, hosted on S3 + CloudFront |
 | Docs | `docs/` | [architecture](docs/architecture.svg), [errors](docs/errors.md), [DynamoDB](docs/dynamodb.md), [work log](docs/WORKLOG.md) |
 
@@ -23,8 +23,10 @@ Build order matters (CDK synth needs `apps/web/dist` and the JAR):
   && (cd infra && npm ci && npx cdk diff UserManagement-Pipeline/beta/UserManagement)
 ```
 
-- **Deploy = `git push` to `main`.** The pipeline builds, tests (JUnit + PMD), deploys beta, runs a smoke test,
+- **Deploy = `git push` to `main`.** The pipeline builds, checks (PMD + SpotBugs/FindSecBugs + JUnit), deploys beta, runs a smoke test,
   waits for **PromoteToProd** approval in the CodePipeline console, then deploys prod.
+- **Docs-only pushes don't deploy:** if every changed file matches `skipPaths` in `infra/config/pipeline.ts`
+  (`docs/**`, `*.md`), the pipeline doesn't start. Keep documentation images in `docs/`.
 - Deploy from the laptop only for the pipeline stack itself: `npx cdk deploy UserManagement-Pipeline` (after pushing).
 - `cdk diff` without a name only compares the pipeline stack; name a stage: `UserManagement-Pipeline/<stage>/UserManagement`.
 - Local frontend against beta: `cd apps/web && scripts/env-from-stack.sh beta && npm run dev`.
@@ -65,6 +67,8 @@ Work through this top to bottom in the copied repo. Everything that names the pr
       `infra/config/environments.ts` + `infra/lib/pipeline-stack.ts` if you like)
 - [ ] Region: `REGION` in `infra/config/environments.ts`
 - [ ] `cdk bootstrap aws://<account>/<region>` (once per account/region)
+- [ ] Optional: SonarQube Cloud (free for public repos): sonarcloud.io → log in with GitHub → import the repo →
+      Automatic Analysis. A private repo needs a paid plan
 - [ ] GitHub repo: create it, push the code, then in the AWS console create a CodeConnections connection to GitHub
       (GitHub App) and put its ARN + `owner/repo` in `infra/config/pipeline.ts`
 
@@ -101,5 +105,5 @@ Work through this top to bottom in the copied repo. Everything that names the pr
 
 Account linking (same email via password and Google = two users today), stop using the root user (IAM Identity
 Center), `USER_PASSWORD_AUTH` only on beta, `retainData` / point-in-time recovery / deletion protection on prod,
-reproducible JAR, observability (access logs, X-Ray, alarms), infra tests, SpotBugs / SonarQube.
+reproducible JAR, observability (access logs, X-Ray, alarms), infra tests.
 See the Phase 5 plan and the hardening backlog in `CLAUDE.md`.

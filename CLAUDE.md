@@ -62,6 +62,14 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   empty catch), `check` in `process-test-classes` → fails `mvn package` (and the pipeline) before the tests.
   Only provably unused PRIVATE code is flagged; package-private dead code needs a human/SonarQube.
   The `jrt-fs.jar` auxClasspath warning is generic (also in CodeBuild on corretto21) and harmless
+- SpotBugs + FindSecBugs (5.6b): spotbugs-maven-plugin 4.10.5.0 + findsecbugs-plugin 1.14.0, effort Max, threshold
+  Medium, `check` in `process-test-classes` (gates `mvn package` like PMD). Accepted findings ONLY in
+  `services/user-api/spotbugs-exclude.xml`, each with a comment (today: EI_EXPOSE_REP2 on injected `users`/`dynamo`).
+  Lists kept in objects are immutable copies (`List.copyOf`, null-safe)
+- SonarQube Cloud (5.6b): free because the repo is public; Automatic Analysis (SonarQube's servers, no pipeline
+  change, no token). Dashboard, not a gate. Making the repo private would need a paid plan or CI-based analysis
+  Dependency risks: fix what SHIPS (Lambda JAR, browser bundle) first; build-only npm tools (CDK synth, jest,
+  eslint, vite) are low priority. Jackson bumped 2.18.2 → 2.23.0 (5.6b)
 - Same JAR, two handlers: ApiHandler (API Gateway) and users.PostConfirmationHandler (Cognito trigger,
   ≈ Evently RegisterUserCommandHandler); shared CDK `javaFunctionProps`
 - DynamoDB items: `USER#<sub>/PROFILE` only. Written by PostConfirmation via PutItem + attribute_not_exists
@@ -124,6 +132,9 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
     `(cd apps/web && npm ci && npm run build)`, `(cd services/user-api && mvn -B package)` (JUnit tests + PMD gate the deploy),
     `(cd infra && npm ci && npx cdk synth)`; primaryOutputDirectory infra/cdk.out
   - Pipeline type V2, crossAccountKeys false (one account, no KMS key), self-mutating (UpdatePipeline stage)
+  - Trigger (5.6b): push to `main` runs the pipeline UNLESS every changed file matches `PIPELINE.skipPaths`
+    (`docs/**`, `*.md`, `**/*.md`; infra/config/pipeline.ts). `buildPipeline()` + `pipeline.pipeline.addTrigger` at the
+    end of PipelineStack (after the last addStage). Exclude by folder, never by extension: doc images go in `docs/`
   - Stages: beta (post: SmokeTest) → prod (pre: ManualApprovalStep PromoteToProd, post: SmokeTest)
   - SmokeTest (shared `smokeTest(stage)` function): WebUrl 200, /config.json 200, profile without token 401,
     CORS preflight from WebUrl 204. URLs via `envFromCfnOutputs` (stack exposes `webUrl`/`apiUrl` CfnOutputs)
@@ -203,7 +214,7 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   Known quirk: the first linked sign-in fails once ("Already found an entry"), retry works.
   HIGH: stop using the root user (MFA on root, IAM Identity Center admin for console/CLI/approvals;
   prod was approved as root in 3.5); pipeline notifications (SNS/chatbot on approval waiting + failure);
-  CodeBuild cache for npm/Maven; self-service account deletion (privacy page promises deletion on request); pipeline trigger file-path filter (skip docs-only pushes: `docs/**`, `*.md`); smoke test: route check via `get-export` + real sign-in (test user);
+  CodeBuild cache for npm/Maven; self-service account deletion (privacy page promises deletion on request); smoke test: route check via `get-export` + real sign-in (test user);
   Powertools (logging, metrics, tracing, idempotency); DynamoDB Local/Testcontainers tests;
   CodeDeploy canary on alias; disable USER_PASSWORD_AUTH in prod; SES for Cognito email; $default model or reject
   non-JSON content types; sync profile email when Cognito email changes;
@@ -286,7 +297,11 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
 - 5.7: `infra/config/app.ts` (APP.name / stackPrefix / tag) used for every name in the stack, stage, pipeline,
   bin/infra.ts, environments.ts; README.md with overview, build/deploy, OpenAPI export command, "New project from
   this template" checklist, before-real-users list. Proof: `cdk diff` of pipeline + beta + prod = no name/tag
-  change (only JAR hash; prod also the pending 5.3 model). **Phase 5 done (trimmed scope)**
+  change (only JAR hash; prod also the pending 5.3 model). Deployed beta + prod (7585eda; prod model has maxLength,
+  Project tag unchanged). **Phase 5 done (trimmed scope)**
+- 5.6b + path filter (after Phase 5, Dec 1): SpotBugs + FindSecBugs gate (10 EI_EXPOSE findings: 2 fixed with
+  `List.copyOf`, injected dependencies excluded), SonarQube Cloud Automatic Analysis (S6252 accepted), Jackson 2.23.0, pipeline trigger skips docs-only
+  pushes. `cdk diff` pipeline: `[+] Triggers` + JAR hash only
 
 ## Phase 4 plan (reusable starter for a future app)
 Public landing page, social login, user tiers, sidebar for signed-in pages.
@@ -315,7 +330,7 @@ Public landing page, social login, user tiers, sidebar for signed-in pages.
 One `feature/*` branch each, in this order. Item numbers refer to the review.
 **Scope (decided Nov 28, trimmed same day):** user starts a NEW project right after Phase 5 → finish ASAP with only
 what a new project needs: 5.1 ✅, 5.2 ✅, 5.3 SLIM (maxLength only), 5.4, 5.7 = end of Phase 5.
-DEFERRED (do in the new project when needed): 5.5, 5.6, 5.6b, 5.8 (5.8 before real users), and the rest of 5.3.
+DEFERRED (do in the new project when needed): 5.5, 5.6, 5.8 (5.6b done Dec 1) (5.8 before real users), and the rest of 5.3.
 - 5.1 Cleanup (17–19): dead/commented code, unused imports/emailPk, outdated javadocs; `requireUser` helper for
   find-or-404 (GetUserProfile, GetMe, GetProDemo); PostConfirmation null checks with a readable log line
 - 5.2 Errors (1–5): docs/errors.md code list; Problem Details with readable `title` + `code` + `requestId`
@@ -329,7 +344,7 @@ DEFERRED (do in the new project when needed): 5.5, 5.6, 5.6b, 5.8 (5.8 before re
   Claude writes it; rides on the 5.3 branch (one pipeline run)
 - 5.5 (DEFERRED) Observability (13–14): API access logs (JSON), X-Ray, alarms → SNS; `Cache-Control: no-store` on API responses
 - 5.6 (DEFERRED) Infra tests (15): Template.fromStack assertions (retention, IAM actions, authorizer on every method, CORS)
-- 5.6b (DEFERRED) Code quality (user's request): SpotBugs + FindSecBugs as a Maven plugin (free, gates `mvn package` like PMD);
+- 5.6b ✅ (Dec 1) Code quality (user's request): SpotBugs + FindSecBugs as a Maven plugin (free, gates `mvn package` like PMD);
   SonarQube (user has used it before): SonarQube Cloud is free for PUBLIC repos only, self-hosted needs a server
   (cost) → check repo visibility first. PMD (dead code, small ruleset) is added in 5.1
 - 5.7 Template (12, 16): `appName` in config for every name, OpenAPI export, "New project" checklist in README.
@@ -340,9 +355,10 @@ DEFERRED (do in the new project when needed): 5.5, 5.6, 5.6b, 5.8 (5.8 before re
 Already done from the review: frontend 403 Tier.Required fix (4.4a), tutorialVersion P1 (4.3d)
 
 ## Current step
-**Phase 5 done** (trimmed scope: 5.1, 5.2, 5.3 slim, 5.4, 5.7) once `feature/5.7-template` is merged and prod is
-promoted. The template is ready: the user starts a NEW project from it (README checklist). Deferred items (5.5, 5.6,
-5.6b, 5.8, rest of 5.3, hardening backlog) are done in the new project when needed. Open cosmetic check from 5.2:
+**Phase 5 done** (trimmed scope: 5.1, 5.2, 5.3 slim, 5.4, 5.7), live on beta + prod (7585eda). Extra (Dec 1):
+5.6b + pipeline path filter on `feature/5.6b-quality` (SpotBugs gate, SonarQube Cloud, docs-only pushes skip the
+pipeline): push it, then verify with a docs-only push (no new execution). The template is ready: the user starts a NEW project from it (README checklist). Deferred items (5.5, 5.6,
+5.8, rest of 5.3, hardening backlog) are done in the new project when needed. Open cosmetic check from 5.2:
 field errors under the inputs (a space in each name on the hosted profile page).
 Uncommitted doc edits on main (scope decision) ride along on the next feature branch.
 Workflow: `feature/*` branches; merge to `main` = deploy; put doc updates on the branch (one pipeline run).
