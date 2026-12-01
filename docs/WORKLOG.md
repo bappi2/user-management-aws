@@ -672,6 +672,10 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   2.23.0 (26 tests, 0 SpotBugs). Most are polymorphic-typing CVEs we don't use (no default typing / @JsonTypeInfo),
   but the resource-consumption ones apply to any untrusted JSON. Rest (minimatch, glob, uri-js, picomatch):
   build-time only (aws-cdk-lib bundled minimatch runs at synth, jest, eslint/ajv, vite) → not shipped, left as is
+- Deployed 8e7240d: run 81c47190 Cancelled (SelfMutate installed the trigger), f62e4370 Succeeded beta + prod.
+  CodeBuild: `BugInstance size is 0`, 26 tests, jackson-databind 2.23.0 in the shaded JAR. `get-pipeline` shows the
+  trigger (main, excludes docs/**, *.md, **/*.md). Beta alias live → v24, prod → v16; both 401 Problem Details
+- Path-filter test: this docs-only commit was pushed and started NO execution (see CLAUDE.md Done 5.6b)
 
 ---
 

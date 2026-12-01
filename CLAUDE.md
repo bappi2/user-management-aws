@@ -301,7 +301,8 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   Project tag unchanged). **Phase 5 done (trimmed scope)**
 - 5.6b + path filter (after Phase 5, Dec 1): SpotBugs + FindSecBugs gate (10 EI_EXPOSE findings: 2 fixed with
   `List.copyOf`, injected dependencies excluded), SonarQube Cloud Automatic Analysis (S6252 accepted), Jackson 2.23.0, pipeline trigger skips docs-only
-  pushes. `cdk diff` pipeline: `[+] Triggers` + JAR hash only
+  pushes. `cdk diff` pipeline: `[+] Triggers` + JAR hash only. Deployed beta + prod (8e7240d, run f62e4370;
+  SpotBugs 0 in CodeBuild). Docs-only push afterwards: no pipeline execution (filter verified)
 
 ## Phase 4 plan (reusable starter for a future app)
 Public landing page, social login, user tiers, sidebar for signed-in pages.
@@ -356,8 +357,8 @@ Already done from the review: frontend 403 Tier.Required fix (4.4a), tutorialVer
 
 ## Current step
 **Phase 5 done** (trimmed scope: 5.1, 5.2, 5.3 slim, 5.4, 5.7), live on beta + prod (7585eda). Extra (Dec 1):
-5.6b + pipeline path filter on `feature/5.6b-quality` (SpotBugs gate, SonarQube Cloud, docs-only pushes skip the
-pipeline): push it, then verify with a docs-only push (no new execution). The template is ready: the user starts a NEW project from it (README checklist). Deferred items (5.5, 5.6,
+5.6b + pipeline path filter (SpotBugs gate, SonarQube Cloud, Jackson 2.23.0, docs-only pushes skip the pipeline):
+live on beta + prod (8e7240d), filter verified by a docs-only push. The template is ready: the user starts a NEW project from it (README checklist). Deferred items (5.5, 5.6,
 5.8, rest of 5.3, hardening backlog) are done in the new project when needed. Open cosmetic check from 5.2:
 field errors under the inputs (a space in each name on the hosted profile page).
 Uncommitted doc edits on main (scope decision) ride along on the next feature branch.
