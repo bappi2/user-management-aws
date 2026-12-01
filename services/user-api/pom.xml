@@ -13,7 +13,7 @@
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <aws.sdk.version>2.29.52</aws.sdk.version>
-    <jackson.version>2.18.2</jackson.version>
+    <jackson.version>2.23.0</jackson.version>
     <junit.version>5.11.4</junit.version>
     <pmd.version>7.30.0</pmd.version>
   </properties>
@@ -163,6 +163,33 @@
           </execution>
         </executions>
       </plugin>
+      <!-- Bug + security finder (SpotBugs + FindSecBugs): analyses the compiled classes, fails the build on findings -->
+      <plugin>
+        <groupId>com.github.spotbugs</groupId>
+        <artifactId>spotbugs-maven-plugin</artifactId>
+        <version>4.10.5.0</version>
+        <configuration>
+          <effort>Max</effort>
+          <threshold>Medium</threshold>
+          <excludeFilterFile>${project.basedir}/spotbugs-exclude.xml</excludeFilterFile>
+          <plugins>
+            <plugin>
+              <groupId>com.h3xstream.findsecbugs</groupId>
+              <artifactId>findsecbugs-plugin</artifactId>
+              <version>1.14.0</version>
+            </plugin>
+          </plugins>
+        </configuration>
+        <executions>
+          <execution>
+            <phase>process-test-classes</phase>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+
     </plugins>
   </build>
 </project>

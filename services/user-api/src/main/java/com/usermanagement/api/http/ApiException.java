@@ -17,7 +17,8 @@ public final class ApiException extends RuntimeException {
         this.status = status;
         this.code = code;
         this.title = title;
-        this.errors = errors;
+        this.errors = errors == null ? null : List.copyOf(errors); // immutable copy
+
     }
 
     public static ApiException badRequest(String code, String title, String detail) {

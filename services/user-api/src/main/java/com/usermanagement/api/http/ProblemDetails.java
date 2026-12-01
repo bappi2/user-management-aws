@@ -8,7 +8,13 @@ import java.util.List;
 public record ProblemDetails(String type, String title, int status, String detail,
                              String code, String requestId, List<FieldError> errors) {
 
+    public ProblemDetails {
+        // immutable copy: nobody can change it afterwards
+        errors = errors == null ? null : List.copyOf(errors); 
+    }
+
     /** One validation failure. field = JSON property name (e.g. "firstName"). */
     public record FieldError(String field, String code, String message) {}
 }
+
 

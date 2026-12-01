@@ -72,6 +72,20 @@ export class PipelineStack extends Stack {
       })],
       post: [smokeTest(prod)],
     });
+    // Trigger: skip docs-only pushes. Build the pipeline now so its source action exists,
+    // then replace the default "every push" trigger with one that has a file filter.
+    pipeline.buildPipeline();
+    const sourceAction = pipeline.pipeline.stages[0].actions[0];
+    pipeline.pipeline.addTrigger({
+      providerType: codepipeline.ProviderType.CODE_STAR_SOURCE_CONNECTION,
+      gitConfiguration: {
+        sourceAction,
+        pushFilter: [{
+          branchesIncludes: [PIPELINE.branch],
+          filePathsExcludes: PIPELINE.skipPaths,
+        }],
+      },
+    });
 
 
   }

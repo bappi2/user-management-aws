@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SpotBugs findings we accept on purpose. Keep this list short and explain every entry. -->
+<FindBugsFilter>
+  <!-- Constructor injection: an endpoint keeps the repository (or a repository the DynamoDB client) it was given.
+       Sharing that object is the point, so "may expose internal representation" is a false positive here. -->
+  <Match>
+    <Bug pattern="EI_EXPOSE_REP2"/>
+    <Or>
+      <Field name="users"/>
+      <Field name="dynamo"/>
+    </Or>
+  </Match>
+</FindBugsFilter>
