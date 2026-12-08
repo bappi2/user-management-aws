@@ -21,6 +21,24 @@ PITR and removal policy from the stage config. All access goes through `DynamoDb
 | `tutorialVersion` | N | `2` | Not written at insert; missing = 0; only goes up |
 | `createdAt` / `updatedAt` | S | `2026-11-24T20:00:00Z` | ISO-8601 UTC |
 
+### `USER#<sub>` / `USAGE#<feature>` (6.1)
+
+One item per metered feature (e.g. `USAGE#AI_CHAT`). Kept apart from PROFILE: it changes on every metered request,
+and each feature has its own window. A missing item means "never used" (or expired and deleted by TTL).
+
+| Attribute | Type | Example | Notes |
+|---|---|---|---|
+| `pk` / `sk` | S | `USER#5841a340-…` / `USAGE#AI_CHAT` | |
+| `type` | S | `Usage` | |
+| `feature` | S | `AI_CHAT` | = `QuotaFeature` enum name |
+| `used` | N | `2` | Uses in the current window |
+| `windowStart` | N | `1796171255` | Epoch seconds of the FIRST use in this window (numbers compare easily) |
+| `expiresAt` | N | `1796776055` | `windowStart + window`: DynamoDB TTL deletes the item some time after this (free) |
+| `createdAt` / `updatedAt` | S | `2026-12-02T00:27:35Z` | ISO-8601 UTC |
+
+Limits and window lengths are NOT stored: they live in Java (`QuotaFeature`, per tier), so changing a limit needs no
+migration and applies on the next request. `resetAt` = `windowStart + window`.
+
 ## Current access patterns
 
 | # | Access pattern | Caller | Operation | Key | Condition / options | IAM |
@@ -31,20 +49,44 @@ PITR and removal policy from the stage config. All access goes through `DynamoDb
 | AP4 | Change a user's tier (admin) | By hand (`aws dynamodb update-item`); a Stripe webhook later | UpdateItem | `USER#<sub>` / `PROFILE` | `SET tier`; no API for users | admin only |
 | AP5 | SnapStart priming | `beforeCheckpoint` (both functions) | GetItem | `USER#snapstart-priming` / `PROFILE` | Read-only; must never write | GetItem |
 | AP6 | Raise tutorial progress | `UpdateTutorialProgress` → `raiseTutorialVersion` | UpdateItem | `USER#<sub>` / `PROFILE` | `attribute_exists(pk) AND (attribute_not_exists(tutorialVersion) OR tutorialVersion < :v)` + `ReturnValuesOnConditionCheckFailure.ALL_OLD` (old item → no-op 204, none → 404) | UpdateItem |
+| AP7 | Consume one use of a metered feature (6.1) | `Quotas.consume` → `UsageRepository` | UpdateItem (1–3 calls) | `USER#<sub>` / `USAGE#<feature>` | See "AP7 in detail" below | UpdateItem |
+| AP8 | Give a use back when the expensive call failed (6.1) | `Quotas.refund` | UpdateItem | `USER#<sub>` / `USAGE#<feature>` | `SET used = used - :one`; `used > :zero AND windowStart = :ws` (only the same window) | UpdateItem |
+| AP9 | Read usage for `/me` (6.1) | `GetMe` → `UsageRepository.find` | GetItem per feature | `USER#<sub>` / `USAGE#<feature>` | `ConsistentRead: true`; missing or expired → `used 0`, `resetAt null` | GetItem |
 
-IAM today: API function `GetItem` + `UpdateItem`; trigger function `PutItem` + `GetItem`.
+IAM today: API function `GetItem` + `UpdateItem` (also covers AP7–AP9: UpdateItem creates a missing USAGE# item);
+trigger function `PutItem` + `GetItem`. Table TTL attribute: `expiresAt` (only USAGE# items carry it).
+
+### AP7 in detail: counting uses in a fixed window
+
+The window starts at the first use and lasts `window` (e.g. 7 days); then all uses come back at once. Two requests can
+arrive at the same moment, so every step is one conditional write (atomic), never read-then-write.
+`cutoff = now - window` (a window that started before `cutoff` has expired).
+
+1. **Count in the current window** (the common case):
+   `SET used = used + :one, updatedAt = :now`
+   condition `windowStart > :cutoff AND used < :limit`, `ReturnValues ALL_NEW` (new `used`, `windowStart` for the
+   response) and `ReturnValuesOnConditionCheckFailure ALL_OLD` (why it failed, without a second read).
+2. **Step 1 failed, old item says: window still open and `used >= limit`** → 429 `Quota.Exceeded`,
+   `resetAt = windowStart + window`. Stop.
+3. **Step 1 failed, no item or window expired** → start a new window:
+   `SET used = :one, windowStart = :nowEpoch, expiresAt = :expires, feature = :f, #type = :type,
+   createdAt = if_not_exists(createdAt, :now), updatedAt = :now`
+   condition `attribute_not_exists(pk) OR windowStart <= :cutoff`. UpdateItem creates the item if it's missing, so no
+   PutItem permission is needed.
+4. **Step 3 failed** → another request started the window a moment ago: go back to step 1 once.
+
+Cost: usually one write (1 write unit); a new window costs two.
 
 ## Planned access patterns (suggested keys; settle before writing code)
 
 | # | Access pattern | Operation | Key | Condition / notes |
 |---|---|---|---|---|
-| P2 | Count usage against a tier quota | UpdateItem | `USER#<sub>` / `USAGE#<feature>` | `ADD used :one` if `used < :limit OR resetAt < :now`; reset the window in the same expression or a second conditional write |
 | P3 | Read and write billing state (Stripe) | GetItem / PutItem | `USER#<sub>` / `BILLING` | Kept apart from `tier`; only the webhook writes it |
 | P4 | Find a user by Stripe customer ID (webhook) | Query GSI1 | `gsi1pk = STRIPE#<customerId>`, `gsi1sk = USER#<sub>` | Sparse index: only BILLING items carry gsi1 keys. GSI reads are eventually consistent |
 | P5 | Load everything a user owns (account deletion, export) | Query | `pk = USER#<sub>` | Then BatchWriteItem deletes; needs `dynamodb:Query` + `DeleteItem` |
 | P6 | Find a user by email (account linking) | — | — | Not in DynamoDB: Cognito `ListUsers` with an email filter, in the PreSignUp trigger |
 
-(P1, tutorial progress, is built: AP6.)
+(P1, tutorial progress, is built: AP6. P2, usage quotas, became AP7–AP9.)
 
 ## Rules for adding a new access pattern
 

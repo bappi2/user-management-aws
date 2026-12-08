@@ -109,6 +109,16 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   PostConfirmation writes FREE. Read from DynamoDB on every gated call (not from the token: upgrades apply on the next
   request). `TierCheck.require(user, Tier.PRO)` → 403 Problem Details `Tier.Required`. API Gateway only checks
   identity; Java checks the tier. Users can't change their tier (no API); today: `aws dynamodb update-item` by hand
+- Quotas (6.1): package `quotas`. `QuotaFeature` enum = window + limit per tier (AI_CHAT: 7 days, FREE 3, PRO 100;
+  a tier without an entry gets 0; tests fail if a feature/tier lacks a limit or a higher tier gets less). Item
+  `USER#<sub>/USAGE#<feature>` (`used`, `windowStart`/`expiresAt` epoch seconds, table TTL on `expiresAt`); window
+  starts at the first use, fixed. `DynamoDbUsageRepository` = AP7–AP9 in docs/dynamodb.md (conditional UpdateItems +
+  `ALL_OLD` on failure, retry once if a window was started concurrently). `Quotas.consume(user, feature)` (count BEFORE
+  the expensive work) → 429 `Quota.Exceeded` with Problem Details extension `resetAt`; `Quotas.refund(user, usage)`
+  only when WE failed (same window only, never below 0); refusals/"no" answers still count. `Clock` injected
+  (`Clock.fixed` in tests). GET /me returns `usage: {AI_CHAT: {used, limit, remaining, resetAt?}}` (loops over the
+  enum). Demo `POST /v1/demo/quota` (`ConsumeQuotaDemo`, replaced by the chat in 6.2). First POST route → CORS
+  allowMethods includes POST. `ApiHandler` builds ONE DynamoDB client for both repositories
 - Tutorial (4.3d): `tutorialVersion` number on PROFILE (not written at insert: missing = 0; insert Map.of is at its
   10-pair max). GET /me returns it; PUT /v1/users/me/tutorial `{"version": n}` (model: integer ≥ 1; Java `atLeast`)
   → 204. One conditional UpdateItem `attribute_exists(pk) AND (attribute_not_exists(tutorialVersion) OR
@@ -331,35 +341,120 @@ Public landing page, social login, user tiers, sidebar for signed-in pages.
 One `feature/*` branch each, in this order. Item numbers refer to the review.
 **Scope (decided Nov 28, trimmed same day):** user starts a NEW project right after Phase 5 → finish ASAP with only
 what a new project needs: 5.1 ✅, 5.2 ✅, 5.3 SLIM (maxLength only), 5.4, 5.7 = end of Phase 5.
-DEFERRED (do in the new project when needed): 5.5, 5.6, 5.8 (5.6b done Dec 1) (5.8 before real users), and the rest of 5.3.
+DEFERRED → moved into Phase 6 (Dec 1): 5.5 = 6.4, 5.6 = 6.5, rest of 5.3 = 6.6, 5.8 = 6.7 (5.6b done Dec 1).
 - 5.1 Cleanup (17–19): dead/commented code, unused imports/emailPk, outdated javadocs; `requireUser` helper for
   find-or-404 (GetUserProfile, GetMe, GetProDemo); PostConfirmation null checks with a readable log line
 - 5.2 Errors (1–5): docs/errors.md code list; Problem Details with readable `title` + `code` + `requestId`
   (API Gateway `getRequestContext().getRequestId()` = `$context.requestId`); FieldError(field, code, message) with
   JSON names; problem+json templates on DEFAULT_4XX/5XX (429/504/413). Java + gateway + api.ts in ONE branch
   (frontend switches from `title` to `code`, e.g. isTierError). Optional 405 (6)
-- 5.3 SLIM Validation (7): maxLength 100 on names (gateway model + Java `maxLength`). DEFERRED rest (8–11): 415 for
+- 5.3 SLIM Validation (7): maxLength 100 on names (gateway model + Java `maxLength`). DEFERRED rest (8–11, → 6.6): 415 for
   non-JSON bodies, pattern `\S`, control chars in Java (`\p{Cc}` in a gateway model: test on beta first),
   optional unknown-property field error
 - 5.4 docs/dynamodb.md: access-pattern tables + the 10 rules, linked from CLAUDE.md (P1 tutorial already built).
   Claude writes it; rides on the 5.3 branch (one pipeline run)
-- 5.5 (DEFERRED) Observability (13–14): API access logs (JSON), X-Ray, alarms → SNS; `Cache-Control: no-store` on API responses
-- 5.6 (DEFERRED) Infra tests (15): Template.fromStack assertions (retention, IAM actions, authorizer on every method, CORS)
+- 5.5 (→ 6.4) Observability (13–14): API access logs (JSON), X-Ray, alarms → SNS; `Cache-Control: no-store` on API responses
+- 5.6 (→ 6.5) Infra tests (15): Template.fromStack assertions (retention, IAM actions, authorizer on every method, CORS)
 - 5.6b ✅ (Dec 1) Code quality (user's request): SpotBugs + FindSecBugs as a Maven plugin (free, gates `mvn package` like PMD);
   SonarQube (user has used it before): SonarQube Cloud is free for PUBLIC repos only, self-hosted needs a server
   (cost) → check repo visibility first. PMD (dead code, small ruleset) is added in 5.1
 - 5.7 Template (12, 16): `appName` in config for every name, OpenAPI export, "New project" checklist in README.
   LAST step of Phase 5. Existing resource names must stay identical for this project (`cdk diff`: no replacement of
   table / user pool / bucket / distribution)
-- 5.8 (DEFERRED, before real users) account linking, root user → Identity Center, USER_PASSWORD_AUTH only on beta (20),
+- 5.8 (→ 6.7, before real users) account linking, root user → Identity Center, USER_PASSWORD_AUTH only on beta (20),
   retainData/PITR/deletionProtection on prod (21), reproducible JAR (22)
 Already done from the review: frontend 403 Tier.Required fix (4.4a), tutorialVersion P1 (4.3d)
+
+## Phase 6 plan (AI assistant in the template + the deferred Phase 5 items; decided Dec 1)
+**Goal:** every future project starts with auth, tiers, quotas and a working "ask the assistant" feature; a new project
+only adds its own tools. One `feature/6.x-*` branch per slice, docs on the branch, merge = deploy (as before).
+**Provider:** Amazon Bedrock (IAM role, no API key/secret, AWS bill + existing budget alert), behind one factory so it
+can be switched to the Anthropic API directly (or Claude Platform on AWS) by config, without touching the chat logic.
+**Pattern source:** a friend's site (Firebase auth, per-feature freemium quotas, chat with ~5 tools, "What it can answer"
+panel, my-data tools gated on a linked account). Patterns only, no features copied.
+
+### 6.1 Quotas (free; useful without AI)
+- docs/dynamodb.md first: P2 → AP7. Item `USER#<sub>/USAGE#<feature>` (`used`, `windowStart`, type/createdAt/updatedAt);
+  separate from PROFILE (hot counter vs. calm profile; independent window per feature)
+- Window starts at the first use, fixed (not sliding); after `windowStart + window` everything resets at once
+- Limits per tier in Java: `QuotaFeature` enum (e.g. `AI_CHAT`: window 7 days, FREE 3, PRO 100) next to `Tier`
+- `Quotas.consume(user, feature)`: ONE conditional UpdateItem, atomic (two fast clicks can't both get the last slot):
+  window expired → `used = 1`, new `windowStart`; `used < limit` → `used + 1`; else 429 `Quota.Exceeded` with `resetAt`
+- `Quotas.refund(...)` (conditional `used - 1`) when the expensive call fails; refusals still count (they cost tokens)
+- GET /me returns `usage: { aiChat: { used, limit, resetAt } }`; frontend shows "N left" / "unlocks <resetAt>"
+- Tests first (JUnit with the fake repository): first use, under limit, at limit → 429, window expired → reset, refund
+- IAM: API function also gets the UpdateItem it already has (same table); no new resource
+
+### 6.2 Chat endpoint (Bedrock, pay per call)
+- Prerequisites: enable Claude model access in the Bedrock console (us-west-2, one-time use-case form, free); check
+  Bedrock pricing; pick the model (config, user decides after measuring a cheap vs. a stronger model on real questions)
+- 6.2a Spike (no deploy): Anthropic Java SDK + its Bedrock backend, one `messages().create` from the laptop with the
+  inference profile ID. Settles: Maven artifact + backend class, model ID format, IAM actions it needs
+- 6.2b `AiClients` factory (≈ `AwsClients`) from config `ai: { provider: 'bedrock' | 'anthropic', model }`:
+  bedrock = SDK Bedrock backend + Lambda IAM role; anthropic = API key from SSM SecureString. The rest of the code only
+  sees `client.messages()`. SDK timeout ~25 s (< API Gateway 29 s), small retry count
+- 6.2c `AiTool` interface (≈ `Endpoint`): `name`, `description`, `inputSchema` (→ model), `label` (→ UI panel),
+  `requires` (NONE | TIER(x) | later LINKED_ACCOUNT…), `run(user, input)`. Every tool gets the signed-in user (my data
+  only, enforced in code). Requirement checked BEFORE `run`; unmet → short structured reason ("requires PRO") that the
+  model explains (same idea as `TierCheck`). Demo tools: `get_my_profile` (NONE), `get_my_usage` (NONE), one PRO-only
+  demo tool (tests the "not allowed" path from day one)
+- 6.2d `ChatHandler` (own Lambda: same JAR, handler `ai.ChatHandler`, timeout ~60 s, own log group; IAM
+  `bedrock:InvokeModel` on the inference profile + the foundation models it routes to, nothing else):
+  `POST /v1/ai/chat` `{messages: [{role, content}]}` → `Quotas.consume` → agent loop (max 3 tool rounds, capped
+  `max_tokens`) → `{reply, toolsUsed, followUps, quota}` (quota included: no extra /me call). System prompt: answer only
+  from tool results, never invent numbers, say what you can't answer. Exact data (lists, numbers) formatted in code, not
+  retyped by the model. `followUps` via structured output. Only the latest message may be `user`-written new input;
+  history roles validated. Errors: 429 `Quota.Exceeded`, 503 `Ai.Unavailable` (+ refund)
+- 6.2e `GET /v1/ai/capabilities`: labels + requirement status for this user, from the SAME tool registry (UI panel and
+  model tool list can't drift apart)
+- CDK: route + gateway model (messages array, max lengths), Cognito authorizer, `ai` config in environments.ts
+- Tests: tool registry, requirement checks, loop with a fake AI client (no Bedrock in unit tests), quota/refund paths
+
+### 6.3 Chat page (React)
+- `/app/assistant` + sidebar item: message list, typing indicator, send disabled while waiting, follow-up chips,
+  "What I can answer" panel from `/v1/ai/capabilities`, remaining questions from the response `quota`, UpgradePrompt /
+  "unlocks <resetAt>" (local time) on 429. Conversation kept in the browser (stateless server) for now
+
+### 6.4–6.7 Hardening (the deferred Phase 5 items)
+- 6.4 Observability (was 5.5): API access logs (JSON; gateway requestIds become searchable), X-Ray, alarms → SNS
+  (5xx, throttles, AI latency/failures), `Cache-Control: no-store` on API responses. Cents/month, X-Ray free tier
+- 6.5 Infra tests (was 5.6): `Template.fromStack` assertions (retention, exact IAM actions incl. "only the chat function
+  may call Bedrock", authorizer on every method, CORS, Lambda timeouts) in `infra/test`, run in Synth
+- 6.6 Validation rest (was rest of 5.3): 415 for non-JSON bodies (or a `$default` model), names need a non-space
+  (`\S`), no control characters in Java (`\p{Cc}`; gateway pattern only after a beta test), optional unknown-property
+  field error, optional 405
+- 6.7 Before real users (was 5.8; LAST, may wait for a real project): account linking (PreSignUp trigger), root user →
+  IAM Identity Center + MFA, `USER_PASSWORD_AUTH` only on beta, prod `retainData` / PITR / deletionProtection,
+  reproducible JAR (`project.build.outputTimestamp`)
+
+### Step Functions practice (user wants to learn it; Dec 1)
+- **6.8 Self-service account deletion** = first Step Function (Standard workflow). Backlog item + the privacy page
+  promises deletion. `DELETE /v1/users/me` → API Gateway starts the execution (direct integration, returns 202) →
+  states: Query `pk = USER#<sub>` (P5) → Map: DeleteItem each item → Cognito `AdminDeleteUser` → done; Retry/Catch per
+  state, failures visible in the console. Mostly SDK service integrations (DynamoDB, Cognito): little or no Lambda.
+  Frontend: confirm dialog → sign out. Cost: Standard workflows ≈ $0.025 per 1,000 state transitions, free tier
+  4,000 transitions/month
+- Later candidates: data export (Query → JSON in S3 → presigned link), Stripe "cancel at period end" (Wait until
+  `currentPeriodEnd` → set tier FREE), onboarding email sequence (Wait states + SES)
+- NOT a fit: the chat request itself (synchronous, user waits; the loop stays in Java)
+
+### Later (per project, not in the template)
+Streaming answers (Lambda response streaming), stored conversations, cost/token logging per user, per-tool quotas
+(e.g. a metered data tool), LINKED_ACCOUNT-style requirements, the project's real tools.
+
+### Facts checked (Dec 1)
+- Bedrock us-west-2: Claude models are invoked via inference profiles only (`INFERENCE_PROFILE`), e.g.
+  `us.anthropic.claude-opus-5-5`, `us.anthropic.claude-sonnet-5-5`, `us.anthropic.claude-haiku-5-5`. Cross-region:
+  IAM must cover the profile ARN + the foundation-model ARNs it routes to
+- API Gateway REST waits 29 s by default → keep tool rounds/max_tokens small; streaming later if answers get long
+- Lambda wait time is billed but tiny (10 s at 1024 MB arm64 ≈ $0.00013); model tokens dominate → quotas matter
 
 ## Current step
 **Phase 5 done** (trimmed scope: 5.1, 5.2, 5.3 slim, 5.4, 5.7), live on beta + prod (7585eda). Extra (Dec 1):
 5.6b + pipeline path filter (SpotBugs gate, SonarQube Cloud, Jackson 2.23.0, docs-only pushes skip the pipeline):
-live on beta + prod (8e7240d), filter verified by a docs-only push. The template is ready: the user starts a NEW project from it (README checklist). Deferred items (5.5, 5.6,
-5.8, rest of 5.3, hardening backlog) are done in the new project when needed. Open cosmetic check from 5.2:
+live on beta + prod (8e7240d), filter verified by a docs-only push. Next: **Phase 6** (AI assistant via Bedrock, plan above), starting with 6.1 quotas; then the user starts a NEW
+project from the template (README checklist). Deferred Phase 5 items are now Phase 6 slices 6.4–6.7;
+the rest of the hardening backlog is done in the new project when needed. Open cosmetic check from 5.2:
 field errors under the inputs (a space in each name on the hosted profile page).
 Uncommitted doc edits on main (scope decision) ride along on the next feature branch.
 Workflow: `feature/*` branches; merge to `main` = deploy; put doc updates on the branch (one pipeline run).

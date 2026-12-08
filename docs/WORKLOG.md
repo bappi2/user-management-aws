@@ -677,6 +677,24 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   trigger (main, excludes docs/**, *.md, **/*.md). Beta alias live → v24, prod → v16; both 401 Problem Details
 - Path-filter test: this docs-only commit was pushed and started NO execution (see CLAUDE.md Done 5.6b)
 
+### 6.1: Quotas (Dec 7)
+- Plan: Phase 6 = AI assistant in the template (Bedrock, switchable to the Anthropic API by config) + the deferred
+  Phase 5 items as 6.4–6.7. Patterns from a friend's site (per-feature freemium windows, chat with ~5 tools)
+- docs first: USAGE# item + AP7 (count / full / new window / retry) + AP8 refund + AP9 read; P2 retired
+- Java (`quotas` package): `QuotaFeature` (window + limits per tier), `Usage`, `ConsumeResult`, `UsageRepository` +
+  `DynamoDbUsageRepository` + test fake `InMemoryUsageRepository`, `Quotas` (consume/refund/find, `Clock` injected),
+  `UsageView` (JSON), `ConsumeQuotaDemo` (`POST /v1/demo/quota`); `ApiException.quotaExceeded(resetAt)` → 429 +
+  `resetAt` on ProblemDetails; GetMe `usage`; `DynamoDbUserRepository.userPk` public (keys stay in repositories)
+- Tests: 26 → 41 (QuotaFeatureTest 4, QuotasTest 8 incl. jumping ahead with `Clock.fixed`, ApiHandlerTest 3)
+- Caught by the gates while preparing: PMD `EmptyCatchBlock` in refund (→ returns boolean); SpotBugs EI_EXPOSE on
+  the /me `Map` (→ `Map.copyOf` in the record's compact constructor). Also: `AwsClients.dynamoDb()` builds a new client
+  per call → private constructor shares one client between both repositories
+- User's compile error: two of three `new ApiHandler(...)` test calls without `quotas` (read "no suitable
+  constructor": the compiler lists the constructors that exist)
+- CDK: `timeToLiveAttribute: 'expiresAt'`, CORS allowMethods + POST, `const demo` resource reused (`addResource`
+  twice = duplicate construct). `cdk diff` beta: table TTL in place, new quota resource/methods/permissions, all OPTIONS
+  allow POST, JAR/versions/Deployment. Nothing stateful replaced
+
 ---
 
 ## Gotchas collected
@@ -756,6 +774,12 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 65. Pipeline path filter: exclude by FOLDER (`docs/**`), never by extension (`**/*.png` would also skip a favicon change
     → the website never updates, silently). The push that adds the trigger still runs (old trigger); test with the next
     docs-only push
+66. A DynamoDB condition on a MISSING item is simply false (`windowStart > :cutoff`): nothing is written and
+    `ALL_OLD` returns an empty item; that's how "never used" is told apart from "full" without a read
+67. `type` is a DynamoDB reserved word: use `#type` + `expressionAttributeNames` in update expressions
+68. TTL deletion is lazy (often days late): code must still treat an expired window as empty itself
+69. `addResource('demo')` twice on the same parent fails (duplicate construct): keep the resource in a `const`
+70. First POST route: add POST to CORS `allowMethods`, or browsers fail the preflight while curl works
 ---
 
 ## Commands cheat sheet
@@ -812,4 +836,4 @@ aws apigateway create-deployment --rest-api-id <id> --stage-name beta
 
 ## Next
 
-Phase 5 done (trimmed scope) + 5.6b + path filter. Next: a NEW project from this template (README "New project from this template").
+Phase 5 done (trimmed scope) + 5.6b + path filter. Next: Phase 6 (AI assistant via Bedrock: 6.1 quotas, 6.2 chat endpoint, 6.3 chat page, see CLAUDE.md), then a NEW project from this template (README "New project from this template").
