@@ -108,7 +108,7 @@ public final class DynamoDbUserRepository implements UserRepository {
     }
 
 
-    static String userPk(String id) {
+    public static String userPk(String id) {
         return "USER#" + id;
     }
 

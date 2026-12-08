@@ -1,8 +1,7 @@
 package com.usermanagement.api.http;
 
+import java.time.Instant;
 import java.util.List;
-
-
 
 /** Evently: Error + Result.Failure. Thrown by endpoints, turned into Problem Details by the router. */
 public final class ApiException extends RuntimeException {
@@ -11,14 +10,20 @@ public final class ApiException extends RuntimeException {
     private final String code;
     private final String title;
     private final List<ProblemDetails.FieldError> errors;
+    private final Instant resetAt;
 
     public ApiException(int status, String code, String title, String detail, List<ProblemDetails.FieldError> errors) {
+        this(status, code, title, detail, errors, null);
+    }
+
+    private ApiException(int status, String code, String title, String detail, List<ProblemDetails.FieldError> errors,
+                         Instant resetAt) {
         super(detail, null, false, false); // no stack trace: expected outcomes, not bugs
         this.status = status;
         this.code = code;
         this.title = title;
         this.errors = errors == null ? null : List.copyOf(errors); // immutable copy
-
+        this.resetAt = resetAt;
     }
 
     public static ApiException badRequest(String code, String title, String detail) {
@@ -42,6 +47,12 @@ public final class ApiException extends RuntimeException {
         return new ApiException(404, code, title, detail, null);
     }
 
+    /** 429: the tier's limit for this window is used up; the uses come back at {@code resetAt}. */
+    public static ApiException quotaExceeded(Instant resetAt) {
+        return new ApiException(429, "Quota.Exceeded", "Limit reached",
+                "You have used all uses of this feature for now. They come back at " + resetAt + ".", null, resetAt);
+    }
+
     public static ApiException serverError() {
         return new ApiException(500, "Server.Error", "Something went wrong", "Unexpected error", null);
     }
@@ -51,6 +62,7 @@ public final class ApiException extends RuntimeException {
     }
 
     public ProblemDetails toProblemDetails(String requestId) {
-        return new ProblemDetails("about:blank", title, status, getMessage(), code, requestId, errors);
+        return new ProblemDetails("about:blank", title, status, getMessage(), code, requestId, errors,
+                resetAt == null ? null : resetAt.toString());
     }
 }

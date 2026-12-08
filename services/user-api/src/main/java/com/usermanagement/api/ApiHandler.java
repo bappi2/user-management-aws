@@ -22,6 +22,12 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Set;
 import com.usermanagement.api.users.UpdateTutorialProgress; 
+import com.usermanagement.api.quotas.ConsumeQuotaDemo;
+import com.usermanagement.api.quotas.DynamoDbUsageRepository;
+import com.usermanagement.api.quotas.Quotas;
+import java.time.Clock;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+
 
 /** Lambda entry point. Evently: endpoint mapping (MapEndpoints) + global exception handler. */
 public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent>, Resource {
@@ -30,24 +36,33 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
     private final Set<String> allowedOrigins;
 
     /** Called by the Lambda runtime once per cold start. */
+        /** Called by the Lambda runtime once per cold start. */
     public ApiHandler() {
-        this(new DynamoDbUserRepository(AwsClients.dynamoDb(), AwsClients.requireEnv("TABLE_NAME")),
-                parseOrigins(System.getenv("ALLOWED_ORIGINS")));
+        this(AwsClients.dynamoDb(), AwsClients.requireEnv("TABLE_NAME"));
         Core.getGlobalContext().register(this);
     }
 
-    /** Tests: no CORS origins. */
-    public ApiHandler(UserRepository users) {
-        this(users, Set.of());
+    /** One DynamoDB client shared by both repositories (one connection pool, faster cold start). */
+    private ApiHandler(DynamoDbClient dynamo, String tableName) {
+        this(new DynamoDbUserRepository(dynamo, tableName),
+                new Quotas(new DynamoDbUsageRepository(dynamo, tableName), Clock.systemUTC()),
+                parseOrigins(System.getenv("ALLOWED_ORIGINS")));
     }
 
-    ApiHandler(UserRepository users, Set<String> allowedOrigins) {
+    /** Tests: no CORS origins. */
+    public ApiHandler(UserRepository users, Quotas quotas) {
+        this(users, quotas, Set.of());
+    }
+
+    ApiHandler(UserRepository users, Quotas quotas, Set<String> allowedOrigins) {
         List<Endpoint> endpoints = List.of(
                 new GetUserProfile(users),
                 new UpdateUserProfile(users),
-                new GetMe(users),
+                new GetMe(users, quotas),
                 new GetProDemo(users),
-                new UpdateTutorialProgress(users));
+                new UpdateTutorialProgress(users),
+                new ConsumeQuotaDemo(users, quotas));
+
         this.routes = endpoints.stream()
                 .collect(Collectors.toUnmodifiableMap(Endpoint::routeKey, endpoint -> endpoint));
         this.allowedOrigins = allowedOrigins;

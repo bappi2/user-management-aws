@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.usermanagement.api.quotas.Quotas;
+import java.time.Clock;
 
 class ApiHandlerTest {
 
@@ -19,13 +21,15 @@ class ApiHandlerTest {
     private static final String PRO_USER_ID = "user-pro";
 
     private ApiHandler handler;
+    private Quotas quotas;
 
     @BeforeEach
     void setUp() {
+        quotas = new Quotas(new InMemoryUsageRepository(), Clock.systemUTC());
         var users = new InMemoryUserRepository();
         users.insert(new User(USER_ID, "jane@example.com", "Jane", "Doe", Tier.FREE, 0));
         users.insert(new User(PRO_USER_ID, "pat@example.com", "Pat", "Pro", Tier.PRO, 0));
-        handler = new ApiHandler(users);
+        handler = new ApiHandler(users, quotas);
     }
 
     // --- profile ---------------------------------------------------------------
@@ -149,7 +153,7 @@ class ApiHandlerTest {
     void allowedOriginGetsCorsHeader() {
         var users = new InMemoryUserRepository();
         users.insert(new User(USER_ID, "jane@example.com", "Jane", "Doe", Tier.FREE, 0));
-        var corsHandler = new ApiHandler(users, Set.of("http://localhost:5173"));
+        var corsHandler = new ApiHandler(users, quotas, Set.of("http://localhost:5173"));
 
         var response = corsHandler.handleRequest(profileRequestWithOrigin("http://localhost:5173"), null);
 
@@ -159,7 +163,7 @@ class ApiHandlerTest {
 
     @Test
     void unknownOriginGetsNoCorsHeader() {
-        var corsHandler = new ApiHandler(new InMemoryUserRepository(), Set.of("http://localhost:5173"));
+        var corsHandler = new ApiHandler(new InMemoryUserRepository(), quotas, Set.of("http://localhost:5173"));
 
         var response = corsHandler.handleRequest(profileRequestWithOrigin("https://evil.example"), null);
 
@@ -177,6 +181,43 @@ class ApiHandlerTest {
         assertEquals("firstName", error.get("field").asText());
         assertEquals("Validation.TooLong", error.get("code").asText());
     }
+    
+    // --- quotas (6.1) -------------------------------------------------------------
+
+    @Test
+    void meShowsUnusedQuota() throws Exception {
+        var chat = body(call("GET", "/v1/users/me", null, USER_ID)).get("usage").get("AI_CHAT");
+
+        assertEquals(0, chat.get("used").asInt());
+        assertEquals(3, chat.get("limit").asInt());
+        assertEquals(3, chat.get("remaining").asInt());
+        assertEquals(null, chat.get("resetAt"));   // never used: no window yet
+    }
+
+    @Test
+    void demoQuotaAllowsThreeThenReturns429() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            var response = call("POST", "/v1/demo/quota", null, USER_ID);
+            assertEquals(200, response.getStatusCode());
+            assertEquals(i, body(response).get("usage").get("used").asInt());
+        }
+
+        var response = call("POST", "/v1/demo/quota", null, USER_ID);
+        var problem = body(response);
+        assertEquals(429, response.getStatusCode());
+        assertEquals("Quota.Exceeded", problem.get("code").asText());
+        assertEquals(true, problem.has("resetAt"));
+        assertEquals(0, body(call("GET", "/v1/users/me", null, USER_ID)).get("usage").get("AI_CHAT")
+                .get("remaining").asInt());
+    }
+
+    @Test
+    void proUserGetsTheProLimit() throws Exception {
+        var chat = body(call("POST", "/v1/demo/quota", null, PRO_USER_ID)).get("usage");
+
+        assertEquals(100, chat.get("limit").asInt());
+    }
+
 
 
     // --- helpers ---------------------------------------------------------------

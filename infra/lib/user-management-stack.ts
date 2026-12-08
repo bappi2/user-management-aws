@@ -40,6 +40,7 @@ export class UserManagementStack extends Stack {
         pointInTimeRecoveryEnabled: config.pointInTimeRecovery,
       },
       removalPolicy: config.retainData ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+      timeToLiveAttribute: 'expiresAt',   // 6.1: DynamoDB deletes expired USAGE# items by itself (free)
       globalSecondaryIndexes: [
         {
           indexName: 'GSI1',
@@ -272,7 +273,7 @@ export class UserManagementStack extends Stack {
       },
       defaultCorsPreflightOptions: {
         allowOrigins: allowedOrigins,
-        allowMethods: ['GET', 'PUT', 'OPTIONS'],
+        allowMethods: ['GET', 'PUT', 'POST', 'OPTIONS'],
         allowHeaders: ['Content-Type', 'Authorization'],
         maxAge: Duration.hours(1),
       },
@@ -391,12 +392,18 @@ export class UserManagementStack extends Stack {
       requestModels: { 'application/json': updateTutorialModel },
     });
 
+    const demo = v1.addResource('demo');
     // 4.3: demo of a tier-gated endpoint (Java returns 403 Tier.Required below PRO)
-    v1.addResource('demo').addResource('pro').addMethod('GET', integration, {
+    demo.addResource('pro').addMethod('GET', integration, {
       authorizer,
       authorizationType: apigw.AuthorizationType.COGNITO,
     });
- 
+    // 6.1: demo of a metered endpoint (Java returns 429 Quota.Exceeded after the tier's limit)
+    demo.addResource('quota').addMethod('POST', integration, {
+      authorizer,
+      authorizationType: apigw.AuthorizationType.COGNITO,
+    });
+
     // ---------- Upload the built React app ----------
     const webDist = path.join(__dirname, '../../apps/web/dist');
 
