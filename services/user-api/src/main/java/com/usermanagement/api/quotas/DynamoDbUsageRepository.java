@@ -38,7 +38,8 @@ public final class DynamoDbUsageRepository implements UsageRepository {
                 return inOpenWindow.get();
             }
             if (startNewWindow(userId, feature, now)) {
-                return new ConsumeResult(true, new Usage(feature, 1, limit, now.plus(feature.window())));
+                Instant resetAt = Instant.ofEpochSecond(now.getEpochSecond()).plus(feature.window()); // same precision as stored
+                return new ConsumeResult(true, new Usage(feature, 1, limit, resetAt));
             }
         }
         throw new IllegalStateException("Usage " + feature + " for " + userId + " changed twice during consume");

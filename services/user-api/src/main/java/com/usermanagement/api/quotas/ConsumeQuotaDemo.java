@@ -35,6 +35,6 @@ public final class ConsumeQuotaDemo implements Endpoint {
         Usage usage = quotas.consume(user, QuotaFeature.AI_CHAT); // throws 429 when used up
 
         // A real feature does its expensive work here and calls quotas.refund(user, usage) if that work fails
-        return HttpResponses.ok(new Response("Used 1 of " + usage.limit(), UsageView.of(usage)));
+        return HttpResponses.ok(new Response("Used " + usage.used() + " of " + usage.limit(), UsageView.of(usage)));
     }
 }
