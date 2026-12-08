@@ -694,6 +694,11 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 - CDK: `timeToLiveAttribute: 'expiresAt'`, CORS allowMethods + POST, `const demo` resource reused (`addResource`
   twice = duplicate construct). `cdk diff` beta: table TTL in place, new quota resource/methods/permissions, all OPTIONS
   allow POST, JAR/versions/Deployment. Nothing stateful replaced
+- Deployed beta (9d535c4, run cc447338); table TTL `expiresAt ENABLED`. Beta test with umtest2 (PRO → temporarily
+  FREE via update-item → back to PRO): /me FREE `used 0, limit 3`; demo 200/200/200 (used 1→3, same resetAt) then
+  429 Quota.Exceeded + resetAt + requestId; item `used 3`, `expiresAt − windowStart = 604800`. PRO /me showed limit 100
+- The test showed two cosmetic flaws → 6.1b: first-use `resetAt` had nanoseconds (computed from `now`, later ones from
+  stored epoch seconds) → built from `now.getEpochSecond()`; demo message always "Used 1 of 3" → `usage.used()`
 
 ---
 

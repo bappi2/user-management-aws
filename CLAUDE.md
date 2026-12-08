@@ -314,6 +314,11 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   pushes. `cdk diff` pipeline: `[+] Triggers` + JAR hash only. Deployed beta + prod (8e7240d, run f62e4370;
   SpotBugs 0 in CodeBuild). Docs-only push afterwards: no pipeline execution (filter verified)
 
+- 6.1 Quotas: `quotas` package (QuotaFeature limits per tier, USAGE# items with fixed window from first use, atomic
+  conditional counting AP7–AP9, refund, 429 Quota.Exceeded + resetAt, /me usage, demo POST /v1/demo/quota, table TTL
+  `expiresAt`); 41 JUnit tests. Beta test: 3 × 200 then 429, item used 3 / 7-day window. 6.1b polish (resetAt in
+  whole seconds, demo message)
+
 ## Phase 4 plan (reusable starter for a future app)
 Public landing page, social login, user tiers, sidebar for signed-in pages.
 - 4.1: React Router; public `/`, `/login`, `/signup`, `/privacy`; protected `/app/*` layout with sidebar (frontend only)
@@ -450,11 +455,10 @@ Streaming answers (Lambda response streaming), stored conversations, cost/token 
 - Lambda wait time is billed but tiny (10 s at 1024 MB arm64 ≈ $0.00013); model tokens dominate → quotas matter
 
 ## Current step
-**Phase 5 done** (trimmed scope: 5.1, 5.2, 5.3 slim, 5.4, 5.7), live on beta + prod (7585eda). Extra (Dec 1):
-5.6b + pipeline path filter (SpotBugs gate, SonarQube Cloud, Jackson 2.23.0, docs-only pushes skip the pipeline):
-live on beta + prod (8e7240d), filter verified by a docs-only push. Next: **Phase 6** (AI assistant via Bedrock, plan above), starting with 6.1 quotas; then the user starts a NEW
-project from the template (README checklist). Deferred Phase 5 items are now Phase 6 slices 6.4–6.7;
-the rest of the hardening backlog is done in the new project when needed. Open cosmetic check from 5.2:
-field errors under the inputs (a space in each name on the hosted profile page).
-Uncommitted doc edits on main (scope decision) ride along on the next feature branch.
+**Phase 6 in progress** (plan above). 6.1 quotas live on beta (9d535c4); 6.1b polish on its branch → push, then
+approve prod (reject the older pending approval). Next: **6.2 chat endpoint** (Bedrock; first enable model access +
+check pricing, then the 6.2a SDK spike). After Phase 6 (or when an idea is ready) the user starts a NEW project from
+the template (README checklist).
+Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).
+Open cosmetic check from 5.2: field errors under the inputs (a space in each name on the hosted profile page).
 Workflow: `feature/*` branches; merge to `main` = deploy; put doc updates on the branch (one pipeline run).
