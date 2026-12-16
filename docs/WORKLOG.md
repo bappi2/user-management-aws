@@ -805,6 +805,9 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 71. Bedrock "is not available for this account … contact AWS Sales" has two causes: a missing Marketplace agreement
     (`get-foundation-model-availability`) or an applied quota of 0 (`service-quotas list-service-quotas`). Check both
 72. Anthropic Java SDK core jar is 53 MB / 158 MB unzipped: measure dependency size before adding an SDK to a Lambda
+73. SpotBugs EI_EXPOSE_REP only accepts `Map.copyOf`/`List.copyOf` called DIRECTLY in the record constructor
+    (`Collections.unmodifiableMap` or a helper returning `Map.copyOf` still fail). `Map.copyOf` rejects null values →
+    a helper drops nulls first (`Map.copyOf(JsonMaps.withoutNulls(input))`)
 ---
 
 ## Commands cheat sheet
