@@ -822,6 +822,9 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 73. SpotBugs EI_EXPOSE_REP only accepts `Map.copyOf`/`List.copyOf` called DIRECTLY in the record constructor
     (`Collections.unmodifiableMap` or a helper returning `Map.copyOf` still fail). `Map.copyOf` rejects null values →
     a helper drops nulls first (`Map.copyOf(JsonMaps.withoutNulls(input))`)
+74. SpotBugs EI_EXPOSE_REP also flags an exception stored in a record (exceptions are mutable). `ToolOutcome` keeps a
+    String description (`e + " at " + firstStackFrame`) for the log instead
+75. A test file's folder must match its `package` line: javac compiles a mismatch silently, IntelliJ marks it red
 ---
 
 ## Commands cheat sheet
