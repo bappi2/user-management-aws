@@ -317,7 +317,7 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
 - 6.1 Quotas: `quotas` package (QuotaFeature limits per tier, USAGE# items with fixed window from first use, atomic
   conditional counting AP7–AP9, refund, 429 Quota.Exceeded + resetAt, /me usage, demo POST /v1/demo/quota, table TTL
   `expiresAt`); 41 JUnit tests. Beta test: 3 × 200 then 429, item used 3 / 7-day window. 6.1b polish (resetAt in
-  whole seconds, demo message)
+  whole seconds, demo message). Deployed beta + prod (56d58f1)
 
 ## Phase 4 plan (reusable starter for a future app)
 Public landing page, social login, user tiers, sidebar for signed-in pages.
@@ -393,11 +393,12 @@ panel, my-data tools gated on a linked account). Patterns only, no features copi
 ### 6.2 Chat endpoint (Bedrock, pay per call)
 - Prerequisites: enable Claude model access in the Bedrock console (us-west-2, one-time use-case form, free); check
   Bedrock pricing; pick the model (config, user decides after measuring a cheap vs. a stronger model on real questions)
-- 6.2a Spike (no deploy): Anthropic Java SDK + its Bedrock backend, one `messages().create` from the laptop with the
-  inference profile ID. Settles: Maven artifact + backend class, model ID format, IAM actions it needs
-- 6.2b `AiClients` factory (≈ `AwsClients`) from config `ai: { provider: 'bedrock' | 'anthropic', model }`:
-  bedrock = SDK Bedrock backend + Lambda IAM role; anthropic = API key from SSM SecureString. The rest of the code only
-  sees `client.messages()`. SDK timeout ~25 s (< API Gateway 29 s), small retry count
+- 6.2a Spike ✅ (Dec 14, no deploy): Anthropic Java SDK + Bedrock backend works (Haiku 4.5), but the SDK is 192 MB
+  unzipped → NOT used in the Lambda (see Facts checked + "6.2 design" below)
+- 6.2b **Changed Dec 15 (option B):** our own provider-neutral `AiClient` interface (see "6.2 design") +
+  `BedrockConverseAiClient` (AWS SDK v2 `bedrockruntime`, Converse API; same SDK family as DynamoDB, a few MB) +
+  `FakeAiClient` for tests. Config `ai: { model }` in environments.ts. SDK timeout ~25 s (< API Gateway 29 s),
+  small retry count. Anthropic API later = one more `AiClient` implementation, only if ever needed
 - 6.2c `AiTool` interface (≈ `Endpoint`): `name`, `description`, `inputSchema` (→ model), `label` (→ UI panel),
   `requires` (NONE | TIER(x) | later LINKED_ACCOUNT…), `run(user, input)`. Every tool gets the signed-in user (my data
   only, enforced in code). Requirement checked BEFORE `run`; unmet → short structured reason ("requires PRO") that the
@@ -414,6 +415,68 @@ panel, my-data tools gated on a linked account). Patterns only, no features copi
   model tool list can't drift apart)
 - CDK: route + gateway model (messages array, max lengths), Cognito authorizer, `ai` config in environments.ts
 - Tests: tool registry, requirement checks, loop with a fake AI client (no Bedrock in unit tests), quota/refund paths
+
+### 6.2 design (DRAFT Dec 15, under review: the one-way doors)
+**Door map.** Two-way (decide fast, config): model, Converse vs. SDK (behind `AiClient`), Lambda settings, quota
+numbers. One-way (reviewed here before code): (1) `AiClient` + `AiTool` interfaces, (2) the public `/v1/ai/*`
+contract, (3) what user data goes to the model and where, (4) storing conversations (we don't).
+
+**(1) Interfaces, package `com.usermanagement.api.ai`.** No AWS/Anthropic type outside the adapter class.
+```java
+public interface AiClient {                      // impl: BedrockConverseAiClient, FakeAiClient (tests)
+    AiResponse complete(AiRequest request);      // timeout / throttle / 5xx → AiUnavailableException
+}
+record AiRequest(String system, List<AiMessage> messages, List<AiToolSpec> tools, int maxTokens) {}
+record AiMessage(Role role, List<AiContent> content) {}           enum Role { USER, ASSISTANT }
+sealed interface AiContent permits Text, ToolCall, ToolResult {}
+record Text(String text) implements AiContent {}
+record ToolCall(String id, String name, Map<String, Object> input) implements AiContent {}       // model → us
+record ToolResult(String toolCallId, String json, boolean error) implements AiContent {}        // us → model
+record AiToolSpec(String name, String description, Map<String, Object> inputSchema) {}         // JSON Schema
+record AiResponse(List<AiContent> content, StopReason stopReason, AiUsage usage) {}
+enum StopReason { END_TURN, TOOL_USE, MAX_TOKENS, REFUSED, OTHER }
+record AiUsage(int inputTokens, int outputTokens) {}
+
+public interface AiTool {                        // ≈ Endpoint; one class per tool, registered in ToolRegistry
+    String name();                               // snake_case, STABLE (model + capabilities + toolsUsed)
+    String description();                        // for the model
+    String label();                              // for the UI panel ("Your remaining questions")
+    Map<String, Object> inputSchema();           // never contains a userId
+    Requirement requires();                      // Requirement.none() | Requirement.tier(Tier.PRO) | later more
+    Object run(User user, Map<String, Object> input);   // user = signed-in user from the token; result → JSON
+}
+```
+- `ToolRegistry` checks `requires` BEFORE `run`; unmet → `ToolResult(error=true, {"code":"Tier.Required",
+  "required":"PRO"})` so the model can explain it. Tool exception → error result with a generic message (+ log).
+  Tool output capped (~8 KB). Unknown tool name from the model → error result, never an exception
+- `ChatService` (the loop, no AWS types): `Quotas.consume` → up to 3 tool rounds → final text. `AiUnavailableException`
+  → `Quotas.refund` + 503. Rounds exhausted / MAX_TOKENS → best text so far + note, still counts (tokens were spent)
+
+**(2) Contract (additive changes only under /v1; renaming/removing = /v2).**
+- `POST /v1/ai/chat` request `{"messages":[{"role":"user"|"assistant","content":"text"}]}`: text only (tool calls
+  never travel to the browser; the server re-runs tools when needed). Rules: 1–20 messages, first and last `user`,
+  roles alternate, content 1–2,000 chars (gateway model = shape, Java = rules → 400 Validation.* field errors)
+- 200 `{"reply":"…","toolsUsed":["get_my_usage"],"followUps":[],"quota":{"used":2,"limit":3,"remaining":1,
+  "resetAt":"…"}}`. `quota` = same `UsageView` as /me. `followUps` always an array (may be empty; how they are
+  produced is an implementation detail: Nova doesn't enforce JSON output)
+- Errors: 400 `Validation.*`, 401/403 auth (gateway), 429 `Quota.Exceeded` + `resetAt`, 503 `Ai.Unavailable`
+  (refunded). 504 gateway timeout (29 s) = NOT refunded (the Lambda may still finish); kept rare by the 25 s SDK timeout
+- `GET /v1/ai/capabilities` → `{"tools":[{"name","label","available":true|false,"requires"?:"PRO"}],"quota":{…}}`
+  from the SAME registry as the model's tool list
+
+**(3) Data rules.** `us.` inference profiles only (requests stay in US regions); `global.` only as a conscious
+decision + privacy-page text. Tools read only the signed-in user's data (user from the token, never from model
+input). Logs: NO message text; only lengths, tool names, stop reason, tokens, latency (token logging = cost
+measurement). Bedrock doesn't use prompts for training; one sentence on the privacy page in 6.3.
+
+**(4) Stateless.** Conversation lives in the browser (lost on reload). Storing it later is additive but brings
+deletion (6.8), retention and privacy duties → separate decision.
+
+**Model (two-way):** start with `us.anthropic.claude-haiku-4-5-20251001-v1:0` (works on this account, known-good tool
+use → bugs are ours). After 6.2d: same ~10 questions on Nova Micro, Nova Lite, Haiku 4.5, Haiku 5.5 (when the quota
+case is done); pick the cheapest that answers correctly. Per stage in environments.ts.
+
+**Open for review:** message limits (20 / 2,000 chars)? keep `followUps` in v1? tool output cap 8 KB? 3 tool rounds?
 
 ### 6.3 Chat page (React)
 - `/app/assistant` + sidebar item: message list, typing indicator, send disabled while waiting, follow-up chips,
@@ -453,12 +516,40 @@ Streaming answers (Lambda response streaming), stored conversations, cost/token 
   IAM must cover the profile ARN + the foundation-model ARNs it routes to
 - API Gateway REST waits 29 s by default → keep tool rounds/max_tokens small; streaming later if answers get long
 - Lambda wait time is billed but tiny (10 s at 1024 MB arm64 ≈ $0.00013); model tokens dominate → quotas matter
+- **Model decided (Dec 11): Claude Haiku 5.5** (`ai.model` config, switchable). Bedrock us-west-2 per 1M tokens
+  (global cross-region page): Haiku 5.5 $0.10 in / $0.50 out (cache read $0.01); Sonnet 5.5 $2/$10; Opus 5.5 $4/$20;
+  Fable 5.2 $8/$40. Estimate per question (≤ 4 model calls, ~10k in + 1.2k out): Haiku ≈ $0.0016, Sonnet ≈ $0.03 →
+  a PRO user at 100/week ≈ $0.70/month on Haiku. Later: compare Sonnet on ~10 real questions; prompt caching for
+  system prompt + tools. Check the US (geographic) profile price vs. global
+- GOTCHA (Dec 14): Workbench "Error 403 … not available for this account … contact AWS Sales" although the use-case
+  form was submitted = the Marketplace agreement was missing (`get-foundation-model-availability` →
+  `agreementAvailability NOT_AVAILABLE`, for every Claude model). Fix: `create-foundation-model-agreement` with the
+  offer token from `list-foundation-model-agreement-offers` → PENDING → AVAILABLE after ~30 s. Per model (Haiku 5.5
+  done; Sonnet 5.5 etc. need their own agreement before use)
+- GOTCHA (Dec 14): with the agreement AVAILABLE the same 403 stayed: the account's applied quota for Haiku 5.5 (and
+  Sonnet 5.5) tokens/min is **0** (`aws service-quotas list-service-quotas --service-code bedrock`; L-47520EB7 `us.`,
+  L-F26CA8D1 `global.`), AWS default 10M. Service Quotas refuses requests ≤ the default → support case (Account and
+  billing → service quotas, free). Haiku 4.5 has 5M → **interim model `us.anthropic.claude-haiku-4-5-20251001-v1:0`**
+  ($1/$5, agreement created, CLI Converse "hello" OK: 8 in / 16 out); switch `ai.model` to Haiku 5.5 when approved
+- SDK (checked in anthropics/anthropic-sdk-java, Dec 14): `com.anthropic:anthropic-java` + `anthropic-java-bedrock`
+  3.22.0; `com.anthropic.bedrock.backends.BedrockBackend` (bedrock-runtime InvokeModel, SigV4 via the default AWS
+  chain, `fromEnv()`); `AnthropicOkHttpClient.builder().backend(...)`. Also `BedrockMantleBackend` (Mantle endpoint)
+- 6.2a spike DONE (Dec 14, ~/spikes/bedrock-spike, not in the repo): `us.anthropic.claude-haiku-4-5-20251001-v1:0`
+  → "Hello!", 14 in / 5 out, 1.1 s; response `model` = the FOUNDATION model id (profile routes to it → IAM needs
+  profile ARN + foundation-model ARNs). SLF4J "no providers" warning = harmless (no logger binding).
+  **Size problem:** anthropic-java-core 3.22.0 = 53 MB jar / 158 MB unzipped (22,973 files, 13,650 in `models/beta`);
+  all SDK deps 66 MB / 192 MB unzipped vs. today's Lambda JAR 10 MB. Lambda limit 250 MB unzipped → too close,
+  slower cold start, and the API Lambda would carry it too (same JAR). → Dec 15: option B (Converse + own `AiClient`);
+  research: Spring AI and LangChain4j also sit on the Converse API for Bedrock; Nova Micro tool-calling benchmarks
+  found were unreliable/conflicting → model chosen by our own 10-question comparison
 
 ## Current step
-**Phase 6 in progress** (plan above). 6.1 quotas live on beta (9d535c4); 6.1b polish on its branch → push, then
-approve prod (reject the older pending approval). Next: **6.2 chat endpoint** (Bedrock; first enable model access +
-check pricing, then the 6.2a SDK spike). After Phase 6 (or when an idea is ready) the user starts a NEW project from
-the template (README checklist).
+**Phase 6 in progress** (plan above). 6.1 quotas done, live on beta + prod (56d58f1). **6.2 chat endpoint** on branch
+`feature/6.2-ai-chat` (no code yet): Bedrock access done (Haiku 4.5 works; Haiku 5.5 quota 0 → support case), 6.2a
+spike done, option B chosen. Now: user reviews the **"6.2 design"** section (one-way doors), then 6.2b `AiClient` +
+`BedrockConverseAiClient`.
+After Phase 6 (or when an idea is ready) the user starts a NEW project from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).
 Open cosmetic check from 5.2: field errors under the inputs (a space in each name on the hosted profile page).
+Uncommitted doc edits on main (6.1 prod notes) ride along on the next feature branch.
 Workflow: `feature/*` branches; merge to `main` = deploy; put doc updates on the branch (one pipeline run).

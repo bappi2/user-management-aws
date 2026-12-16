@@ -699,6 +699,23 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   429 Quota.Exceeded + resetAt + requestId; item `used 3`, `expiresAt − windowStart = 604800`. PRO /me showed limit 100
 - The test showed two cosmetic flaws → 6.1b: first-use `resetAt` had nanoseconds (computed from `now`, later ones from
   stored epoch seconds) → built from `now.getEpochSecond()`; demo message always "Used 1 of 3" → `usage.used()`
+- Prod: old run cc447338 (6.1) got approved instead of rejected → prod had 6.1 first; then 2ac16748 (56d58f1, 6.1b)
+  Succeeded beta + prod. Prod checks: TTL `expiresAt ENABLED`, POST /v1/demo/quota without token 401, preflight 204
+  with `GET,PUT,POST,OPTIONS`. **6.1 done**
+
+### 6.2 prep: Bedrock access, spike, design (Dec 11–15, branch `feature/6.2-ai-chat`)
+- Model decided: Claude Haiku 5.5 ($0.10 / $0.50 per 1M tokens; ≈ $0.0016 per chat question)
+- Workbench 403 "not available for this account" with the use-case form already submitted. Cause 1: no Marketplace
+  agreement (`get-foundation-model-availability` → `agreementAvailability NOT_AVAILABLE`) → fixed with
+  `create-foundation-model-agreement` (PENDING → AVAILABLE in ~30 s). Cause 2: the account's applied quota for
+  Haiku 5.5 / Sonnet 5.5 is 0 (default 10M); Service Quotas refuses requests ≤ the default → support case
+- Interim: Haiku 4.5 (quota 5M, agreement created); CLI Converse "hello" OK
+- 6.2a spike (~/spikes/bedrock-spike): Anthropic Java SDK 3.22.0 + `BedrockBackend` → "Hello!", 14 in / 5 out, 1.1 s.
+  Haiku 5.5 via the same code → the same 403 (quota). SDK = 192 MB unzipped (Lambda limit 250 MB) → option B:
+  Converse API (AWS SDK v2) behind our own `AiClient`
+- Nova Micro considered: available without agreement/quota trouble, very cheap, but tool-calling quality unproven →
+  model chosen later by a 10-question comparison (model = config, a two-way door)
+- "6.2 design" section in CLAUDE.md drafted (one-way doors: interfaces, /v1/ai contract, data rules, stateless)
 
 ---
 
@@ -785,6 +802,9 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 68. TTL deletion is lazy (often days late): code must still treat an expired window as empty itself
 69. `addResource('demo')` twice on the same parent fails (duplicate construct): keep the resource in a `const`
 70. First POST route: add POST to CORS `allowMethods`, or browsers fail the preflight while curl works
+71. Bedrock "is not available for this account … contact AWS Sales" has two causes: a missing Marketplace agreement
+    (`get-foundation-model-availability`) or an applied quota of 0 (`service-quotas list-service-quotas`). Check both
+72. Anthropic Java SDK core jar is 53 MB / 158 MB unzipped: measure dependency size before adding an SDK to a Lambda
 ---
 
 ## Commands cheat sheet
