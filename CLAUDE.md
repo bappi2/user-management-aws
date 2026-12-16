@@ -568,9 +568,10 @@ Streaming answers (Lambda response streaming), stored conversations, cost/token 
 
 ## Current step
 **Phase 6 in progress** (plan above). 6.1 quotas done, live on beta + prod (56d58f1). **6.2 chat endpoint** on branch
-`feature/6.2-ai-chat` (no code yet): Bedrock access done (Haiku 4.5 works; Haiku 5.5 quota 0 → support case), 6.2a
-spike done, option B chosen, **"6.2 design" approved** (Dec 15). Next: 6.2b `AiClient` + `BedrockConverseAiClient`
-(+ `FakeAiClient`, tests first).
+`feature/6.2-ai-chat`: Bedrock access done (Haiku 4.5 works; Haiku 5.5 quota 0 → support case), 6.2a
+spike done, option B chosen, **"6.2 design" approved** (Dec 15). **6.2b done** (Dec 15): neutral AI types +
+`FakeAiClient` + `BedrockConverseAiClient` (JAR +1.2 MB), live tool round trip on Haiku 4.5 OK, 58 tests. Next: **6.2c**
+`AiTool` + `ToolRegistry` (requirement check before run, 8 KB cap, error results) + demo tools.
 After Phase 6 (or when an idea is ready) the user starts a NEW project from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).
 Open cosmetic check from 5.2: field errors under the inputs (a space in each name on the hosted profile page).

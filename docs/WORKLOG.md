@@ -716,6 +716,20 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 - Nova Micro considered: available without agreement/quota trouble, very cheap, but tool-calling quality unproven →
   model chosen later by a 10-question comparison (model = config, a two-way door)
 - "6.2 design" section in CLAUDE.md drafted (one-way doors: interfaces, /v1/ai contract, data rules, stateless)
+  → reviewed and APPROVED Dec 15 (5 rounds + 20 s budget, 8 KB cap, 20/2,000/20,000 limits, no followUps, BLOCKED,
+  6.2f guardrails later)
+
+### 6.2b: AiClient + BedrockConverseAiClient (Dec 15)
+- Step 1 (b0869ae): package `ai`: neutral records (AiRequest/AiMessage/AiContent Text|ToolCall|ToolResult/AiResponse/
+  StopReason/AiUsage), `AiClient`, `AiUnavailableException`, test `FakeAiClient` (scripted answers). 47 tests
+- Step 2: `bedrockruntime` dependency (JAR 10.5 → 11.7 MB, vs. +66 MB for the Anthropic SDK), `AwsClients.bedrockRuntime()`
+  (25 s call timeout, socket 25 s, 2 attempts), `ConverseMapping` (pure, unit-tested), `Documents` (Java ↔ AWS
+  Document), `BedrockConverseAiClient` (throttling/timeouts/5xx/network → AiUnavailableException; AccessDenied/
+  Validation stay loud). `BedrockLiveTest` only runs with `BEDROCK_LIVE=1` (never in the pipeline). 58 tests (2 skipped)
+- Live (Haiku 4.5): hello 16 in / 5 out; tool round trip: round 1 TOOL_USE `get_my_usage` (574 in / 39 out), round 2
+  "You have 2 questions left…" (637 in / 31 out). Offering tools adds ~550 input tokens per call (Bedrock's tool
+  instructions) → later: prompt caching
+- Test files first landed in `api/` with `package …api.ai;`: javac compiled it anyway; moved to `api/ai/` (folder = package)
 
 ---
 
