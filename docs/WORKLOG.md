@@ -731,6 +731,33 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   instructions) → later: prompt caching
 - Test files first landed in `api/` with `package …api.ai;`: javac compiled it anyway; moved to `api/ai/` (folder = package)
 
+### 6.2c: Tools (Dec 15, 690f84f)
+- `AiTool` (≈ Endpoint), `Requirement` (sealed: `none()` / `tier(Tier.PRO)`), `ToolRegistry` (snake_case + unique
+  names; `specs()` for the model incl. locked tools; `run()` never throws: Tool.Unknown, Tier.Required BEFORE run,
+  Tool.Failed with a generic message + details for the log, Tool.ResultTooLarge over 8 KB), `ToolOutcome`
+- Demo tools in `ai/tools`: `get_my_profile`, `get_my_usage` (same numbers as /me), `get_pro_insight` (PRO). 67 tests
+
+### 6.2d-1: ChatService, the agent loop (Dec 16)
+- `ChatService.chat(user, conversation)`: `Quotas.consume` first (429 before any model cost) → up to 5 tool rounds
+  (time budget 20 s via an injected Clock) → last call with "Do not call any more tools now" in the system prompt
+  (tools stay listed: Bedrock needs toolConfig while the history has tool blocks) → `ChatReply` (reply, toolsUsed,
+  quota, tokens, modelCalls, stopReason, toolErrors for the log). AiUnavailable → refund + 503 `Ai.Unavailable`;
+  any other exception → refund + rethrow (500). BLOCKED/REFUSED → fixed reply; MAX_TOKENS → text + "(cut off)"
+- `ChatSettings.DEFAULTS` (5, 20 s, 1024 tokens), `ApiException.aiUnavailable()`, docs/errors.md row
+- Tests: 10 with FakeAiClient (+ a SteppingClock for the budget); `ChatServiceLiveTest` behind BEDROCK_LIVE. 78 tests
+- Live (Haiku 4.5, FREE demo user): "questions left + plan?" → BOTH tools in ONE round (2 calls, 1,916 in / 110 out,
+  2.0 s): "FREE plan, 2 remaining, resets Dec 23 07:59 UTC". "PRO insight" → Tier.Required → explained the upgrade
+  (2 calls). "Capital of France?" → declined, named what it can do (1 call, 855 in). ≈ 1.9k input tokens per question
+  → Haiku 4.5 ≈ $0.0025, Haiku 5.5 ≈ $0.0003 per question. User's own run: same behavior, 1.2–2.2 s per question
+- Open for later: (1) the model offers actions it has no tool for ("Would you like to learn more about upgrading?")
+  → prompt tuning after the model comparison; (2) answers come as Markdown (`**bold**`, lists) → 6.3 decides: safe
+  Markdown rendering (no raw HTML) or ask for plain text
+- First model comparison, same 3 questions, `BEDROCK_MODEL=us.amazon.nova-micro-v1:0`: facts right in all 3, both
+  tools in one round, fewer input tokens (1,504 vs 1,916 on Q1), 0.5–2.2 s. BUT on the PRO question its reasoning
+  leaked: `<thinking>…</thinking> <response>…</response>` in the reply (Nova habit with tools), and it showed the
+  internal name "AI_CHAT". Fix if Nova is chosen: strip `<thinking>` / unwrap `<response>` in the Bedrock adapter
+  (provider quirk, not ChatService) + prompt/label tweak. Decision deferred to the 10-question comparison on beta
+
 ---
 
 ## Gotchas collected

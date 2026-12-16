@@ -33,6 +33,7 @@ Java or API Gateway produced it.
 | `Auth.Unauthorized` | 401 | Not signed in | `RequestIdentity.requireUserId` (no `sub` claim; normally the authorizer answers first) |
 | `Tier.Required` | 403 | Upgrade required | `TierCheck.require`: valid user, tier too low → frontend shows the upgrade prompt, NOT sign-in |
 | `Quota.Exceeded` | 429 | Limit reached | `Quotas.consume` (6.1): used up the tier's limit for this window; extension field `resetAt` (ISO-8601) → frontend shows "unlocks <resetAt>" / upgrade prompt. Not `Request.Throttled` (gateway rate limit): compare `code`, not the status |
+| `Ai.Unavailable` | 503 | Assistant unavailable | `ChatService` (6.2d): the model is throttled / timed out / Bedrock 5xx (`AiUnavailableException`); the question was refunded → frontend: "try again in a moment" |
 | `Users.NotFound` | 404 | User not found | `CurrentUser` (no `USER#<sub>/PROFILE` item) |
 | `Route.NotFound` | 404 | Route not found | `ApiHandler` (route reached the Lambda but has no endpoint) |
 | `Request.EmptyBody` | 400 | Request body required | `Json.read` |
