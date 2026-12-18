@@ -8,6 +8,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as apigw from 'aws-cdk-lib/aws-apigateway';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as fs from 'fs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
@@ -262,6 +263,51 @@ export class UserManagementStack extends Stack {
 
     userPool.addTrigger(cognito.UserPoolOperation.POST_CONFIRMATION, postConfirmationAlias);
 
+    // ---------- 6.2: AI assistant (own function: long timeout, the ONLY one allowed to call Bedrock) ----------
+    if (!config.ai.model.startsWith('us.')) {
+      throw new Error(`ai.model must be a 'us.' inference profile (requests stay in US regions), got: ${config.ai.model}`);
+    }
+    const chatFunctionName = `${APP.name}-${config.stage}-chat`;
+
+    const chatLogs = new logs.LogGroup(this, 'ChatFunctionLogs', {
+      logGroupName: `/aws/lambda/${chatFunctionName}`,
+      retention: logs.RetentionDays.ONE_WEEK,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
+    const chatFunction = new lambda.Function(this, 'ChatFunction', {
+      ...javaFunctionProps,
+      functionName: chatFunctionName,
+      handler: 'com.usermanagement.api.ai.ChatHandler::handleRequest',
+      timeout: Duration.seconds(config.ai.timeoutSeconds),
+      logGroup: chatLogs,
+      environment: {
+        ...javaFunctionProps.environment,
+        ALLOWED_ORIGINS: allowedOrigins.join(','),
+        AI_MODEL: config.ai.model,
+        AI_MAX_TOOL_ROUNDS: String(config.ai.maxToolRounds),
+        AI_TIME_BUDGET_SECONDS: String(config.ai.timeBudgetSeconds),
+        AI_MAX_TOKENS: String(config.ai.maxTokens),
+        AI_MAX_TOOL_OUTPUT_BYTES: String(config.ai.maxToolOutputBytes),
+      },
+    });
+
+    // Same table actions as the API function: user GetItem, quota UpdateItem (consume/refund) + GetItem (usage tool)
+    this.table.grant(chatFunction, 'dynamodb:GetItem', 'dynamodb:UpdateItem');
+
+    // Bedrock: the us. inference profile + the foundation model in the US regions it routes to. Nothing else.
+    chatFunction.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['bedrock:InvokeModel'],   // Converse is authorized as InvokeModel
+      resources: [
+        `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${config.ai.model}`,
+        `arn:aws:bedrock:us-*::foundation-model/${config.ai.model.slice('us.'.length)}`,
+      ],
+    }));
+
+    const chatAlias = new lambda.Alias(this, 'ChatFunctionLive', {
+      aliasName: 'live',
+      version: chatFunction.currentVersion,
+    });
 
 
     const api = new apigw.RestApi(this, 'Api', {
@@ -404,6 +450,40 @@ export class UserManagementStack extends Stack {
       authorizationType: apigw.AuthorizationType.COGNITO,
     });
 
+    // 6.2: POST /v1/ai/chat → ChatFunction. Model = shape (contract limits); Java checks the rest (roles, 20,000 total)
+    const chatModel = api.addModel('ChatModel', {
+      modelName: 'ChatRequest',
+      contentType: 'application/json',
+      schema: {
+        schema: apigw.JsonSchemaVersion.DRAFT4,
+        type: apigw.JsonSchemaType.OBJECT,
+        required: ['messages'],
+        additionalProperties: false,
+        properties: {
+          messages: {
+            type: apigw.JsonSchemaType.ARRAY,
+            minItems: 1,
+            maxItems: 20,
+            items: {
+              type: apigw.JsonSchemaType.OBJECT,
+              required: ['role', 'content'],
+              additionalProperties: false,
+              properties: {
+                role: { type: apigw.JsonSchemaType.STRING, enum: ['user', 'assistant'] },
+                content: { type: apigw.JsonSchemaType.STRING, minLength: 1, maxLength: 2000 },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    v1.addResource('ai').addResource('chat').addMethod('POST', new apigw.LambdaIntegration(chatAlias), {
+      authorizer,
+      authorizationType: apigw.AuthorizationType.COGNITO,
+      requestValidator: bodyValidator,
+      requestModels: { 'application/json': chatModel },
+    });
     // ---------- Upload the built React app ----------
     const webDist = path.join(__dirname, '../../apps/web/dist');
 

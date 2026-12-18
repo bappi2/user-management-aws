@@ -109,11 +109,15 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   PostConfirmation writes FREE. Read from DynamoDB on every gated call (not from the token: upgrades apply on the next
   request). `TierCheck.require(user, Tier.PRO)` → 403 Problem Details `Tier.Required`. API Gateway only checks
   identity; Java checks the tier. Users can't change their tier (no API); today: `aws dynamodb update-item` by hand
+- Chat endpoint (6.2d-2): `ai.ChatHandler` (extends ApiHandler, own Lambda `<name>-<stage>-chat`) → `AskAssistant`
+  validates (Java authoritative; gateway model `ChatRequest` = shape) → ChatService. Settings via AI_* env vars from
+  `config.ai`. Tools are registered in `ChatHandler.endpoints` (a new project adds its tools there)
 - Quotas (6.1): package `quotas`. `QuotaFeature` enum = window + limit per tier (AI_CHAT: 7 days, FREE 3, PRO 100;
   a tier without an entry gets 0; tests fail if a feature/tier lacks a limit or a higher tier gets less). Item
   `USER#<sub>/USAGE#<feature>` (`used`, `windowStart`/`expiresAt` epoch seconds, table TTL on `expiresAt`); window
   starts at the first use, fixed. `DynamoDbUsageRepository` = AP7–AP9 in docs/dynamodb.md (conditional UpdateItems +
-  `ALL_OLD` on failure, retry once if a window was started concurrently). `Quotas.consume(user, feature)` (count BEFORE
+  `ALL_OLD` on failure, retry once if a window was started concurrently; 6.1c: operation id `lastConsumeId` /
+  `lastRefundId` makes SDK retries after a lost response count once). `Quotas.consume(user, feature)` (count BEFORE
   the expensive work) → 429 `Quota.Exceeded` with Problem Details extension `resetAt`; `Quotas.refund(user, usage)`
   only when WE failed (same window only, never below 0); refusals/"no" answers still count. `Clock` injected
   (`Clock.fixed` in tests). GET /me returns `usage: {AI_CHAT: {used, limit, remaining, resetAt?}}` (loops over the
@@ -572,8 +576,10 @@ Streaming answers (Lambda response streaming), stored conversations, cost/token 
 spike done, option B chosen, **"6.2 design" approved** (Dec 15). **6.2b done** (Dec 15): neutral AI types +
 `FakeAiClient` + `BedrockConverseAiClient` (JAR +1.2 MB), live tool round trip on Haiku 4.5 OK. **6.2c done** (tools,
 690f84f). **6.2d-1 done** (Dec 16): `ChatService` agent loop, live on Haiku 4.5 (parallel tools, Tier.Required
-explained, off-topic declined), 78 tests. Next: **6.2d-2** HTTP side: request validation (20 / 2,000 / 20,000),
-`POST /v1/ai/chat` handler in its own Lambda, `ai` config, CDK route + model + IAM (`bedrock:InvokeModel`).
+explained, off-topic declined), 78 tests. **6.2d-2 built** (Dec 17): `AskAssistant` (POST /v1/ai/chat, validation,
+`ai.chat` log line) in `ChatHandler` (own Lambda, 60 s, only function with `bedrock:InvokeModel` on the `us.` profile),
+`ai` config, gateway model; + **6.1c** quota writes retry-safe (`lastConsumeId`/`lastRefundId`); 95 tests. Next:
+merge → beta, test with curl (3 questions + validation + log line), THEN approve prod; then 6.2e capabilities.
 After Phase 6 (or when an idea is ready) the user starts a NEW project from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).
 Open cosmetic check from 5.2: field errors under the inputs (a space in each name on the hosted profile page).

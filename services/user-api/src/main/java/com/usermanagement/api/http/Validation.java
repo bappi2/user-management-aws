@@ -32,10 +32,17 @@ public final class Validation {
         return this;
     }
 
+    /** Any other rule: adds the error when {@code valid} is false (lists, cross-field rules). */
+    public Validation rule(boolean valid, String field, String code, String message) {
+        if (!valid) {
+            errors.add(new ProblemDetails.FieldError(field, code, message));
+        }
+        return this;
+    }
+
     public void throwIfInvalid() {
         if (!errors.isEmpty()) {
             throw ApiException.validation(errors);
         }
     }
 }
-

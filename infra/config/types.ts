@@ -23,6 +23,13 @@ export interface StageConfig {
     readonly googleClientId: string;               // public (appears in sign-in URLs)
     readonly googleClientSecretParameter: string;  // SSM parameter name holding the secret (created by hand, 4.2c3)
   };
-
+  readonly ai: {                          // 6.2 assistant (all two-way doors: tune per stage)
+    readonly model: string;               // Bedrock inference profile id; must start with 'us.' (data stays in US regions)
+    readonly maxToolRounds: number;       // rounds in which the model may run tools
+    readonly timeBudgetSeconds: number;   // no new tool round after this (API Gateway gives up at 29 s)
+    readonly maxTokens: number;           // output cap per model call
+    readonly maxToolOutputBytes: number;  // a bigger tool result becomes an error result
+    readonly timeoutSeconds: number;      // chat Lambda timeout (> 29 s: a late answer still finishes cleanly)
+  };
 
 }

@@ -758,6 +758,34 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   internal name "AI_CHAT". Fix if Nova is chosen: strip `<thinking>` / unwrap `<response>` in the Bedrock adapter
   (provider quirk, not ChatService) + prompt/label tweak. Decision deferred to the 10-question comparison on beta
 
+### 6.2d-2: POST /v1/ai/chat in its own Lambda (Dec 17)
+- `AskAssistant` endpoint: parse → validate (1–20 messages, user/assistant alternating, first + last user, each
+  1–2,000 chars, total ≤ 20,000; field names `messages[i].role` / `messages[i].content`; codes TooMany / InvalidValue /
+  RoleOrder added to docs/errors.md) → `CurrentUser` → `ChatService` → `{reply, toolsUsed, quota}`. One log line per
+  question (`event: ai.chat`: userId, tier, messages, chars, modelCalls, tokens, stopReason, toolsUsed, toolErrors,
+  latencyMs; on 429/503 `outcome: failed` + status). Never the message text
+- `ChatHandler extends ApiHandler` (same routing / CORS / Problem Details; `ApiHandler` got a protected
+  `(List<Endpoint>, Set<String>)` constructor + overridable `primingRequest()`). Settings from env (AI_MODEL,
+  AI_MAX_TOOL_ROUNDS, AI_TIME_BUDGET_SECONDS, AI_MAX_TOKENS, AI_MAX_TOOL_OUTPUT_BYTES). Priming = valid body for an
+  unknown user → 404 before quota/Bedrock (read-only, free). `Validation.rule(...)` for list rules
+- CDK: `ai` config per stage (Haiku 4.5 interim, 5 rounds, 20 s, 1024 tokens, 8 KB, 60 s Lambda); synth throws if
+  the model isn't `us.`; ChatFunction (`usermanagement-<stage>-chat`, own log group, SnapStart alias `live`) with
+  DynamoDB GetItem + UpdateItem and `bedrock:InvokeModel` ONLY on the `us.` profile ARN + `arn:aws:bedrock:us-*::
+  foundation-model/<model>`; gateway model `ChatRequest` (shape); route POST /v1/ai/chat behind the Cognito authorizer
+- 12 tests in ChatHandlerTest. `cdk diff` beta: additions only (function, role, policy, alias, log group, model,
+  resources, permissions) + JAR hash / Lambda versions / API Deployment
+
+### 6.1c: quota writes idempotent against SDK retries (Dec 17)
+- Found by an external code review (reproduced with simulated DynamoDB responses): conditional writes block two
+  DIFFERENT requests, not the SDK resending the SAME request after a lost response → `used + 1` twice (and a refund
+  `- 1` twice). Third case found while fixing: a retried "start new window" was refused → treated as "someone else
+  started it" → step 1 counted again
+- Fix: fresh UUID per consume/refund (reused by the SDK's retries), written as `lastConsumeId` / `lastRefundId`,
+  condition refuses the same id, `ALL_OLD` on failure; old item carries OUR id → success, not counted again.
+  Chosen over TransactWriteItems + ClientRequestToken (no ALL_NEW, 2× WCU, TransactionCanceledException parsing);
+  gap: only the last id is kept (another consume of the same user/feature between attempt and retry). docs/dynamodb.md
+- 5 tests with a scripted DynamoDbClient (`DynamoDbUsageRepositoryRetryTest`). 95 tests (3 live skipped)
+
 ---
 
 ## Gotchas collected

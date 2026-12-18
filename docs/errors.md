@@ -45,9 +45,14 @@ Field error codes (inside `errors[]`):
 
 | Code | Meaning | Used by |
 |---|---|---|
-| `Validation.Required` | Missing or blank | `notBlank` (firstName, lastName) |
+| `Validation.Required` | Missing or blank | `notBlank` (firstName, lastName, `messages[i].content`); `rule` (`messages` empty/missing) |
 | `Validation.TooSmall` | Number below the minimum | `atLeast` (version ≥ 1) |
-| `Validation.TooLong` | Text longer than the maximum (after trim) | `maxLength` (firstName, lastName ≤ 100) |
+| `Validation.TooLong` | Text longer than the maximum (after trim) | `maxLength` (firstName, lastName ≤ 100; `messages[i].content` ≤ 2,000); `rule` (`messages` all together ≤ 20,000) |
+| `Validation.TooMany` | List longer than the maximum | `rule` (`messages` ≤ 20) |
+| `Validation.InvalidValue` | Not one of the allowed values | `rule` (`messages[i].role` must be user/assistant) |
+| `Validation.RoleOrder` | Chat roles out of order | `rule` (`messages[i].role`: user, assistant, user… ; `messages`: last must be user) |
+
+Chat field names are JSON paths: `messages`, `messages[2].role`, `messages[2].content` (6.2d-2, `AskAssistant`).
 
 ### From API Gateway (`infra/lib/user-management-stack.ts`, `gatewayProblem(...)`)
 

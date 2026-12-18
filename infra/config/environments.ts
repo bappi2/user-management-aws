@@ -23,7 +23,14 @@ export const STAGES: Record<Stage, StageConfig> = {
       googleClientId: '431777174815-03qcn92i28dtl0m2g9lp194gtkkfdq67.apps.googleusercontent.com',
       googleClientSecretParameter: `/${APP.name}/google-client-secret`,
     },
-
+    ai: {
+      model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',   // interim: Haiku 5.5 quota is 0 (support case)
+      maxToolRounds: 5,
+      timeBudgetSeconds: 20,
+      maxTokens: 1024,
+      maxToolOutputBytes: 8192,
+      timeoutSeconds: 60,
+    },
   },
   prod: {
     stage: 'prod',
@@ -38,6 +45,14 @@ export const STAGES: Record<Stage, StageConfig> = {
       domainPrefix: `${APP.name}-prod`,
       googleClientId: '431777174815-03qcn92i28dtl0m2g9lp194gtkkfdq67.apps.googleusercontent.com',
       googleClientSecretParameter: `/${APP.name}/google-client-secret`,
+    },
+    ai: {
+      model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',   // interim: Haiku 5.5 quota is 0 (support case)
+      maxToolRounds: 5,
+      timeBudgetSeconds: 20,
+      maxTokens: 1024,
+      maxToolOutputBytes: 8192,
+      timeoutSeconds: 60,
     },
   },
 
