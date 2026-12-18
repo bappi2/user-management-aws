@@ -1,42 +1,44 @@
 package com.usermanagement.api;
+
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.RequestHandler;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
+import com.amazonaws.services.lambda.runtime.logging.LogLevel;
 import com.usermanagement.api.http.ApiException;
 import com.usermanagement.api.http.HttpResponses;
 import com.usermanagement.api.http.Json;
-import com.usermanagement.api.users.GetUserProfile;
-import com.usermanagement.api.users.GetMe;
-import com.usermanagement.api.users.GetProDemo;
-import com.usermanagement.api.users.UpdateUserProfile;
-import com.usermanagement.api.users.UserRepository;
-import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
-import com.usermanagement.api.users.DynamoDbUserRepository;
-import com.amazonaws.services.lambda.runtime.logging.LogLevel;
-import org.crac.Core;
-import org.crac.Resource;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Set;
-import com.usermanagement.api.users.UpdateTutorialProgress; 
 import com.usermanagement.api.quotas.ConsumeQuotaDemo;
 import com.usermanagement.api.quotas.DynamoDbUsageRepository;
 import com.usermanagement.api.quotas.Quotas;
+import com.usermanagement.api.users.DynamoDbUserRepository;
+import com.usermanagement.api.users.GetMe;
+import com.usermanagement.api.users.GetProDemo;
+import com.usermanagement.api.users.GetUserProfile;
+import com.usermanagement.api.users.UpdateTutorialProgress;
+import com.usermanagement.api.users.UpdateUserProfile;
+import com.usermanagement.api.users.UserRepository;
 import java.time.Clock;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.crac.Core;
+import org.crac.Resource;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
-
-/** Lambda entry point. Evently: endpoint mapping (MapEndpoints) + global exception handler. */
+/**
+ * Lambda entry point. Evently: endpoint mapping (MapEndpoints) + global exception handler.
+ * Also the base of {@link com.usermanagement.api.ai.ChatHandler}: same routing, CORS and errors, other endpoints.
+ */
 public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent>, Resource {
 
     private final Map<String, Endpoint> routes;
     private final Set<String> allowedOrigins;
 
     /** Called by the Lambda runtime once per cold start. */
-        /** Called by the Lambda runtime once per cold start. */
     public ApiHandler() {
         this(AwsClients.dynamoDb(), AwsClients.requireEnv("TABLE_NAME"));
         Core.getGlobalContext().register(this);
@@ -55,17 +57,20 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
     }
 
     ApiHandler(UserRepository users, Quotas quotas, Set<String> allowedOrigins) {
-        List<Endpoint> endpoints = List.of(
+        this(List.of(
                 new GetUserProfile(users),
                 new UpdateUserProfile(users),
                 new GetMe(users, quotas),
                 new GetProDemo(users),
                 new UpdateTutorialProgress(users),
-                new ConsumeQuotaDemo(users, quotas));
+                new ConsumeQuotaDemo(users, quotas)), allowedOrigins);
+    }
 
+    /** For handlers with other endpoints (ChatHandler): same routing, CORS and error handling. */
+    protected ApiHandler(List<Endpoint> endpoints, Set<String> allowedOrigins) {
         this.routes = endpoints.stream()
                 .collect(Collectors.toUnmodifiableMap(Endpoint::routeKey, endpoint -> endpoint));
-        this.allowedOrigins = allowedOrigins;
+        this.allowedOrigins = Set.copyOf(allowedOrigins);
     }
 
     @Override
@@ -73,12 +78,10 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
         return withCors(event, route(event, context));
     }
 
-
     private APIGatewayProxyResponseEvent route(APIGatewayProxyRequestEvent event, Context context) {
         String routeKey = event.getHttpMethod() + " " + event.getResource();
         String requestId = event.getRequestContext() != null ? event.getRequestContext().getRequestId() : null;
         log(context, LogLevel.INFO, Json.write(Map.of("routeKey", routeKey, "requestId", String.valueOf(requestId))));
-
 
         Endpoint endpoint = routes.get(routeKey);
         if (endpoint == null) {
@@ -97,18 +100,31 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
 
             return HttpResponses.problem(ApiException.serverError(), requestId);
         }
-
     }
+
     /** SnapStart: runs once before the snapshot. Exercise the hot path so its classes are in the snapshot. */
     @Override
     public void beforeCheckpoint(org.crac.Context<? extends Resource> crac) {
+        handleRequest(primingRequest(), null);
+    }
+
+    /**
+     * The request replayed by {@link #beforeCheckpoint}. MUST be read-only: it may run several times.
+     * Unknown user → GetItem + 404, nothing is written.
+     */
+    protected APIGatewayProxyRequestEvent primingRequest() {
+        return primingRequest("GET", "/v1/users/profile", null);
+    }
+
+    protected static APIGatewayProxyRequestEvent primingRequest(String method, String resource, String body) {
         var priming = new APIGatewayProxyRequestEvent.ProxyRequestContext();
         priming.setRequestId("snapstart-priming");
         priming.setAuthorizer(Map.<String, Object>of("claims", Map.of("sub", "snapstart-priming")));
-        handleRequest(new APIGatewayProxyRequestEvent()
-                .withHttpMethod("GET")
-                .withResource("/v1/users/profile")
-                .withRequestContext(priming), null);
+        return new APIGatewayProxyRequestEvent()
+                .withHttpMethod(method)
+                .withResource(resource)
+                .withBody(body)
+                .withRequestContext(priming);
     }
 
     @Override
@@ -151,7 +167,8 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
                 .orElse(null);
     }
 
-    private static Set<String> parseOrigins(String value) {
+    /** ALLOWED_ORIGINS="http://localhost:5173,https://xyz.cloudfront.net" → set (empty if unset). */
+    protected static Set<String> parseOrigins(String value) {
         if (value == null || value.isBlank()) {
             return Set.of();
         }
@@ -160,6 +177,4 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
                 .filter(origin -> !origin.isEmpty())
                 .collect(Collectors.toUnmodifiableSet());
     }
-
-
 }

@@ -699,6 +699,92 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   429 Quota.Exceeded + resetAt + requestId; item `used 3`, `expiresAt − windowStart = 604800`. PRO /me showed limit 100
 - The test showed two cosmetic flaws → 6.1b: first-use `resetAt` had nanoseconds (computed from `now`, later ones from
   stored epoch seconds) → built from `now.getEpochSecond()`; demo message always "Used 1 of 3" → `usage.used()`
+- Prod: old run cc447338 (6.1) got approved instead of rejected → prod had 6.1 first; then 2ac16748 (56d58f1, 6.1b)
+  Succeeded beta + prod. Prod checks: TTL `expiresAt ENABLED`, POST /v1/demo/quota without token 401, preflight 204
+  with `GET,PUT,POST,OPTIONS`. **6.1 done**
+
+### 6.2 prep: Bedrock access, spike, design (Dec 11–15, branch `feature/6.2-ai-chat`)
+- Model decided: Claude Haiku 5.5 ($0.10 / $0.50 per 1M tokens; ≈ $0.0016 per chat question)
+- Workbench 403 "not available for this account" with the use-case form already submitted. Cause 1: no Marketplace
+  agreement (`get-foundation-model-availability` → `agreementAvailability NOT_AVAILABLE`) → fixed with
+  `create-foundation-model-agreement` (PENDING → AVAILABLE in ~30 s). Cause 2: the account's applied quota for
+  Haiku 5.5 / Sonnet 5.5 is 0 (default 10M); Service Quotas refuses requests ≤ the default → support case
+- Interim: Haiku 4.5 (quota 5M, agreement created); CLI Converse "hello" OK
+- 6.2a spike (~/spikes/bedrock-spike): Anthropic Java SDK 3.22.0 + `BedrockBackend` → "Hello!", 14 in / 5 out, 1.1 s.
+  Haiku 5.5 via the same code → the same 403 (quota). SDK = 192 MB unzipped (Lambda limit 250 MB) → option B:
+  Converse API (AWS SDK v2) behind our own `AiClient`
+- Nova Micro considered: available without agreement/quota trouble, very cheap, but tool-calling quality unproven →
+  model chosen later by a 10-question comparison (model = config, a two-way door)
+- "6.2 design" section in CLAUDE.md drafted (one-way doors: interfaces, /v1/ai contract, data rules, stateless)
+  → reviewed and APPROVED Dec 15 (5 rounds + 20 s budget, 8 KB cap, 20/2,000/20,000 limits, no followUps, BLOCKED,
+  6.2f guardrails later)
+
+### 6.2b: AiClient + BedrockConverseAiClient (Dec 15)
+- Step 1 (b0869ae): package `ai`: neutral records (AiRequest/AiMessage/AiContent Text|ToolCall|ToolResult/AiResponse/
+  StopReason/AiUsage), `AiClient`, `AiUnavailableException`, test `FakeAiClient` (scripted answers). 47 tests
+- Step 2: `bedrockruntime` dependency (JAR 10.5 → 11.7 MB, vs. +66 MB for the Anthropic SDK), `AwsClients.bedrockRuntime()`
+  (25 s call timeout, socket 25 s, 2 attempts), `ConverseMapping` (pure, unit-tested), `Documents` (Java ↔ AWS
+  Document), `BedrockConverseAiClient` (throttling/timeouts/5xx/network → AiUnavailableException; AccessDenied/
+  Validation stay loud). `BedrockLiveTest` only runs with `BEDROCK_LIVE=1` (never in the pipeline). 58 tests (2 skipped)
+- Live (Haiku 4.5): hello 16 in / 5 out; tool round trip: round 1 TOOL_USE `get_my_usage` (574 in / 39 out), round 2
+  "You have 2 questions left…" (637 in / 31 out). Offering tools adds ~550 input tokens per call (Bedrock's tool
+  instructions) → later: prompt caching
+- Test files first landed in `api/` with `package …api.ai;`: javac compiled it anyway; moved to `api/ai/` (folder = package)
+
+### 6.2c: Tools (Dec 15, 690f84f)
+- `AiTool` (≈ Endpoint), `Requirement` (sealed: `none()` / `tier(Tier.PRO)`), `ToolRegistry` (snake_case + unique
+  names; `specs()` for the model incl. locked tools; `run()` never throws: Tool.Unknown, Tier.Required BEFORE run,
+  Tool.Failed with a generic message + details for the log, Tool.ResultTooLarge over 8 KB), `ToolOutcome`
+- Demo tools in `ai/tools`: `get_my_profile`, `get_my_usage` (same numbers as /me), `get_pro_insight` (PRO). 67 tests
+
+### 6.2d-1: ChatService, the agent loop (Dec 16)
+- `ChatService.chat(user, conversation)`: `Quotas.consume` first (429 before any model cost) → up to 5 tool rounds
+  (time budget 20 s via an injected Clock) → last call with "Do not call any more tools now" in the system prompt
+  (tools stay listed: Bedrock needs toolConfig while the history has tool blocks) → `ChatReply` (reply, toolsUsed,
+  quota, tokens, modelCalls, stopReason, toolErrors for the log). AiUnavailable → refund + 503 `Ai.Unavailable`;
+  any other exception → refund + rethrow (500). BLOCKED/REFUSED → fixed reply; MAX_TOKENS → text + "(cut off)"
+- `ChatSettings.DEFAULTS` (5, 20 s, 1024 tokens), `ApiException.aiUnavailable()`, docs/errors.md row
+- Tests: 10 with FakeAiClient (+ a SteppingClock for the budget); `ChatServiceLiveTest` behind BEDROCK_LIVE. 78 tests
+- Live (Haiku 4.5, FREE demo user): "questions left + plan?" → BOTH tools in ONE round (2 calls, 1,916 in / 110 out,
+  2.0 s): "FREE plan, 2 remaining, resets Dec 23 07:59 UTC". "PRO insight" → Tier.Required → explained the upgrade
+  (2 calls). "Capital of France?" → declined, named what it can do (1 call, 855 in). ≈ 1.9k input tokens per question
+  → Haiku 4.5 ≈ $0.0025, Haiku 5.5 ≈ $0.0003 per question. User's own run: same behavior, 1.2–2.2 s per question
+- Open for later: (1) the model offers actions it has no tool for ("Would you like to learn more about upgrading?")
+  → prompt tuning after the model comparison; (2) answers come as Markdown (`**bold**`, lists) → 6.3 decides: safe
+  Markdown rendering (no raw HTML) or ask for plain text
+- First model comparison, same 3 questions, `BEDROCK_MODEL=us.amazon.nova-micro-v1:0`: facts right in all 3, both
+  tools in one round, fewer input tokens (1,504 vs 1,916 on Q1), 0.5–2.2 s. BUT on the PRO question its reasoning
+  leaked: `<thinking>…</thinking> <response>…</response>` in the reply (Nova habit with tools), and it showed the
+  internal name "AI_CHAT". Fix if Nova is chosen: strip `<thinking>` / unwrap `<response>` in the Bedrock adapter
+  (provider quirk, not ChatService) + prompt/label tweak. Decision deferred to the 10-question comparison on beta
+
+### 6.2d-2: POST /v1/ai/chat in its own Lambda (Dec 17)
+- `AskAssistant` endpoint: parse → validate (1–20 messages, user/assistant alternating, first + last user, each
+  1–2,000 chars, total ≤ 20,000; field names `messages[i].role` / `messages[i].content`; codes TooMany / InvalidValue /
+  RoleOrder added to docs/errors.md) → `CurrentUser` → `ChatService` → `{reply, toolsUsed, quota}`. One log line per
+  question (`event: ai.chat`: userId, tier, messages, chars, modelCalls, tokens, stopReason, toolsUsed, toolErrors,
+  latencyMs; on 429/503 `outcome: failed` + status). Never the message text
+- `ChatHandler extends ApiHandler` (same routing / CORS / Problem Details; `ApiHandler` got a protected
+  `(List<Endpoint>, Set<String>)` constructor + overridable `primingRequest()`). Settings from env (AI_MODEL,
+  AI_MAX_TOOL_ROUNDS, AI_TIME_BUDGET_SECONDS, AI_MAX_TOKENS, AI_MAX_TOOL_OUTPUT_BYTES). Priming = valid body for an
+  unknown user → 404 before quota/Bedrock (read-only, free). `Validation.rule(...)` for list rules
+- CDK: `ai` config per stage (Haiku 4.5 interim, 5 rounds, 20 s, 1024 tokens, 8 KB, 60 s Lambda); synth throws if
+  the model isn't `us.`; ChatFunction (`usermanagement-<stage>-chat`, own log group, SnapStart alias `live`) with
+  DynamoDB GetItem + UpdateItem and `bedrock:InvokeModel` ONLY on the `us.` profile ARN + `arn:aws:bedrock:us-*::
+  foundation-model/<model>`; gateway model `ChatRequest` (shape); route POST /v1/ai/chat behind the Cognito authorizer
+- 12 tests in ChatHandlerTest. `cdk diff` beta: additions only (function, role, policy, alias, log group, model,
+  resources, permissions) + JAR hash / Lambda versions / API Deployment
+
+### 6.1c: quota writes idempotent against SDK retries (Dec 17)
+- Found by an external code review (reproduced with simulated DynamoDB responses): conditional writes block two
+  DIFFERENT requests, not the SDK resending the SAME request after a lost response → `used + 1` twice (and a refund
+  `- 1` twice). Third case found while fixing: a retried "start new window" was refused → treated as "someone else
+  started it" → step 1 counted again
+- Fix: fresh UUID per consume/refund (reused by the SDK's retries), written as `lastConsumeId` / `lastRefundId`,
+  condition refuses the same id, `ALL_OLD` on failure; old item carries OUR id → success, not counted again.
+  Chosen over TransactWriteItems + ClientRequestToken (no ALL_NEW, 2× WCU, TransactionCanceledException parsing);
+  gap: only the last id is kept (another consume of the same user/feature between attempt and retry). docs/dynamodb.md
+- 5 tests with a scripted DynamoDbClient (`DynamoDbUsageRepositoryRetryTest`). 95 tests (3 live skipped)
 
 ---
 
@@ -785,6 +871,15 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
 68. TTL deletion is lazy (often days late): code must still treat an expired window as empty itself
 69. `addResource('demo')` twice on the same parent fails (duplicate construct): keep the resource in a `const`
 70. First POST route: add POST to CORS `allowMethods`, or browsers fail the preflight while curl works
+71. Bedrock "is not available for this account … contact AWS Sales" has two causes: a missing Marketplace agreement
+    (`get-foundation-model-availability`) or an applied quota of 0 (`service-quotas list-service-quotas`). Check both
+72. Anthropic Java SDK core jar is 53 MB / 158 MB unzipped: measure dependency size before adding an SDK to a Lambda
+73. SpotBugs EI_EXPOSE_REP only accepts `Map.copyOf`/`List.copyOf` called DIRECTLY in the record constructor
+    (`Collections.unmodifiableMap` or a helper returning `Map.copyOf` still fail). `Map.copyOf` rejects null values →
+    a helper drops nulls first (`Map.copyOf(JsonMaps.withoutNulls(input))`)
+74. SpotBugs EI_EXPOSE_REP also flags an exception stored in a record (exceptions are mutable). `ToolOutcome` keeps a
+    String description (`e + " at " + firstStackFrame`) for the log instead
+75. A test file's folder must match its `package` line: javac compiles a mismatch silently, IntelliJ marks it red
 ---
 
 ## Commands cheat sheet

@@ -52,6 +52,12 @@ public final class ApiException extends RuntimeException {
         return new ApiException(429, "Quota.Exceeded", "Limit reached",
                 "You have used all uses of this feature for now. They come back at " + resetAt + ".", null, resetAt);
     }
+    
+    /** 503: the AI model is temporarily unavailable (throttling, timeout); the use was refunded. */
+    public static ApiException aiUnavailable() {
+        return new ApiException(503, "Ai.Unavailable", "Assistant unavailable",
+                "The assistant is busy right now. This question was not counted; please try again in a moment.", null);
+    }
 
     public static ApiException serverError() {
         return new ApiException(500, "Server.Error", "Something went wrong", "Unexpected error", null);

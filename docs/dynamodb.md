@@ -32,6 +32,7 @@ and each feature has its own window. A missing item means "never used" (or expir
 | `type` | S | `Usage` | |
 | `feature` | S | `AI_CHAT` | = `QuotaFeature` enum name |
 | `used` | N | `2` | Uses in the current window |
+| `lastConsumeId` / `lastRefundId` | S | `3f2c…` (UUID) | Operation id of the last consume / refund: makes SDK retries idempotent (see AP7) |
 | `windowStart` | N | `1796171255` | Epoch seconds of the FIRST use in this window (numbers compare easily) |
 | `expiresAt` | N | `1796776055` | `windowStart + window`: DynamoDB TTL deletes the item some time after this (free) |
 | `createdAt` / `updatedAt` | S | `2026-12-02T00:27:35Z` | ISO-8601 UTC |
@@ -50,7 +51,7 @@ migration and applies on the next request. `resetAt` = `windowStart + window`.
 | AP5 | SnapStart priming | `beforeCheckpoint` (both functions) | GetItem | `USER#snapstart-priming` / `PROFILE` | Read-only; must never write | GetItem |
 | AP6 | Raise tutorial progress | `UpdateTutorialProgress` → `raiseTutorialVersion` | UpdateItem | `USER#<sub>` / `PROFILE` | `attribute_exists(pk) AND (attribute_not_exists(tutorialVersion) OR tutorialVersion < :v)` + `ReturnValuesOnConditionCheckFailure.ALL_OLD` (old item → no-op 204, none → 404) | UpdateItem |
 | AP7 | Consume one use of a metered feature (6.1) | `Quotas.consume` → `UsageRepository` | UpdateItem (1–3 calls) | `USER#<sub>` / `USAGE#<feature>` | See "AP7 in detail" below | UpdateItem |
-| AP8 | Give a use back when the expensive call failed (6.1) | `Quotas.refund` | UpdateItem | `USER#<sub>` / `USAGE#<feature>` | `SET used = used - :one`; `used > :zero AND windowStart = :ws` (only the same window) | UpdateItem |
+| AP8 | Give a use back when the expensive call failed (6.1) | `Quotas.refund` | UpdateItem | `USER#<sub>` / `USAGE#<feature>` | `SET used = used - :one, lastRefundId = :op`; `used > :zero AND windowStart = :ws AND lastRefundId <> :op` (only the same window; retry-safe like AP7) | UpdateItem |
 | AP9 | Read usage for `/me` (6.1) | `GetMe` → `UsageRepository.find` | GetItem per feature | `USER#<sub>` / `USAGE#<feature>` | `ConsistentRead: true`; missing or expired → `used 0`, `resetAt null` | GetItem |
 
 IAM today: API function `GetItem` + `UpdateItem` (also covers AP7–AP9: UpdateItem creates a missing USAGE# item);
@@ -74,6 +75,17 @@ arrive at the same moment, so every step is one conditional write (atomic), neve
    condition `attribute_not_exists(pk) OR windowStart <= :cutoff`. UpdateItem creates the item if it's missing, so no
    PutItem permission is needed.
 4. **Step 3 failed** → another request started the window a moment ago: go back to step 1 once.
+
+**Retry-safe (6.1c).** Conditional writes stop two *different* requests from both taking the last use, but not the
+SDK retrying the *same* request when DynamoDB applied it and the response was lost (timeout): `used + 1` would run
+twice (and a refund `- 1` twice). So each consume gets a fresh UUID `:op` (one per consume, reused by the SDK's
+retries), steps 1 and 3 also `SET lastConsumeId = :op`, step 1's condition adds
+`(attribute_not_exists(lastConsumeId) OR lastConsumeId <> :op)`, and step 3 also returns `ALL_OLD` on failure.
+A failed condition whose old item carries OUR `:op` = our first attempt went through → success, nothing counted again.
+Only the last id is kept: a retry is lost only if another consume of the same user and feature lands between the
+first attempt and its retry (milliseconds; the chat UI sends one question at a time). Chosen over
+`TransactWriteItems` + `ClientRequestToken` (fully general, 10-minute token memory) because transactions can't return
+`ALL_NEW` (extra read for the response), cost 2× write units and need `TransactionCanceledException` parsing.
 
 Cost: usually one write (1 write unit); a new window costs two.
 
