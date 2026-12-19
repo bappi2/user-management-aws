@@ -47,7 +47,7 @@ export const STAGES: Record<Stage, StageConfig> = {
       googleClientSecretParameter: `/${APP.name}/google-client-secret`,
     },
     ai: {
-      model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',   // interim: Haiku 5.5 quota is 0 (support case)
+      model: 'us.amazon.nova-2-lite-v1:0',   // model comparison Dec 18 (24/24, cheapest correct); retest Haiku 5.5 when its quota is approved
       maxToolRounds: 5,
       timeBudgetSeconds: 20,
       maxTokens: 1024,

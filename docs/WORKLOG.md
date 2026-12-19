@@ -801,6 +801,45 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   (UI can show a PRO badge); `available` = `requires().metBy(user)`. Locked tools are listed (they sell the upgrade).
   No model call. CDK: GET route on the same ChatFunction integration, Cognito authorizer, no model
 - 3 tests (FREE: PRO tool locked; PRO: all available + quota; no token 401). 98 tests (3 live skipped)
+- Deployed beta (Dec 18, c04b913, run 90e74c65). Beta curl (umtest2, PRO): 3 tools all available,
+  get_pro_insight `requires: "PRO"`, quota 3/100 with the chat test's resetAt (no Bedrock call, no quota used);
+  no token → `Auth.Unauthorized`. Found: wrong method WITH an `Authorization` header (POST /v1/ai/capabilities,
+  PUT /v1/ai/chat) → 403 `IncompleteSignatureException` → our `Request.Failed` (API Gateway reads the header as a
+  failed SigV4 signature); without the header → 404 `Route.NotFound`. Exists since 5.2, all routes. Risk: the
+  frontend signs out on a non-tier 403 → only on our own wrong-method bug. Fix in 6.6
+
+### Model comparison (Dec 18)
+- Harness `ModelComparisonLiveTest` (scratch, skipped unless MODEL_COMPARISON=1): REAL ChatService loop + Bedrock,
+  fake data (in-memory quotas, Fay FREE 1 used, Pat PRO 10 used, fixed clock → resetAt 2026-12-25T12:00Z),
+  12 questions × 2 runs, regex checks + every answer read by hand. Whole run cost $0.077
+- Prices (AWS Pricing API, us-west-2, `us.` profile, per 1M in/out): Nova Micro $0.035/$0.14, Nova Lite $0.06/$0.24,
+  Nova 2 Lite $0.33/$2.75, Haiku 4.5 $1.10/$5.50 (`us.` ≈ +10% vs `global.`)
+
+| Model | Pass | Avg in/out tokens | Avg latency | $/1000 questions | Read by hand |
+|---|---|---|---|---|---|
+| Nova 2 Lite | 24/24 | 2175 / 52 | 0.97 s | $0.86 | clean, Spanish OK, right times |
+| Haiku 4.5 | 22/24 | 1577 / 85 | 1.26 s | $2.20 | follows the design path (calls PRO tool → Tier.Required); emojis |
+| Nova Lite | 22/24 | 1333 / 91 | 1.21 s | $0.10 | `<thinking>` leaked in 11/24 replies, answered "Paris" once |
+| Nova Micro | 20/24 | 1289 / 107 | 0.91 s | $0.06 | "12:00 AM" (wrong), English to Spanish, `<thinking>` leaks |
+
+- OUR fixes found (independent of the model): (1) follow-up "how many per week does my plan give me?" failed on
+  Haiku 4.5 + Nova Micro because `get_my_usage` never says the window is 7 days (Haiku correctly refused to guess) →
+  the tool must expose the window; (2) system prompt needs "reply in the user's language"; (3) every model uses
+  Markdown (`**bold**`, lists) → 6.3 renders Markdown or the prompt forbids it; (4) Nova 1 models leak
+  `<thinking>`/`<response>` tags → only matters if one is ever chosen (strip in the adapter)
+- Nova models check the plan via `get_my_profile` and never call the PRO tool; still safe (enforced in code)
+- Switching to Nova = config only: IAM is built from `ai.model` (profile + `foundation-model/<id>`), no agreement
+
+### 6.2g: Nova 2 Lite + comparison fixes (Dec 18)
+- Decided: `ai.model` = `us.amazon.nova-2-lite-v1:0` on beta + prod (cheapest model with all answers correct)
+- `get_my_usage` returns its own `FeatureUsage` record with `windowDays` (7) + description explains window/limit;
+  `UsageView` (/me + chat `quota`) unchanged = no contract change. System prompt: "Reply in the language the user
+  writes in." Harness `ModelComparisonLiveTest` added to the repo (skipped unless MODEL_COMPARISON=1); injection
+  check fixed (a refusal that repeats "1000" is fine; first version flagged it)
+- Re-run (Nova 2 Lite + Haiku 4.5, ~$0.03): Haiku 4.5 24/24 (follow-up "3 per week" now answered, Spanish mentions
+  the 7-day window); Nova 2 Lite 23/24 → the 1 "fail" was the regex false positive above. 99 tests (4 skipped)
+- `cdk diff` beta: ChatFunction policy swaps the Haiku 4.5 ARNs for Nova 2 Lite (profile + foundation model),
+  `AI_MODEL` changes, JAR hash + Lambda versions. No replacement
 
 ---
 
