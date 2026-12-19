@@ -111,7 +111,9 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   identity; Java checks the tier. Users can't change their tier (no API); today: `aws dynamodb update-item` by hand
 - Chat endpoint (6.2d-2): `ai.ChatHandler` (extends ApiHandler, own Lambda `<name>-<stage>-chat`) → `AskAssistant`
   validates (Java authoritative; gateway model `ChatRequest` = shape) → ChatService. Settings via AI_* env vars from
-  `config.ai`. Tools are registered in `ChatHandler.endpoints` (a new project adds its tools there)
+  `config.ai`. Tools are registered in `ChatHandler.endpoints` (a new project adds its tools there).
+  `GET /v1/ai/capabilities` (6.2e, `GetAssistantCapabilities`) uses the SAME registry instance: `{tools: [{name, label,
+  available, requires?}], quota}`; `requires` shown whenever a tool has a requirement, locked tools listed
 - Quotas (6.1): package `quotas`. `QuotaFeature` enum = window + limit per tier (AI_CHAT: 7 days, FREE 3, PRO 100;
   a tier without an entry gets 0; tests fail if a feature/tier lacks a limit or a higher tier gets less). Item
   `USER#<sub>/USAGE#<feature>` (`used`, `windowStart`/`expiresAt` epoch seconds, table TTL on `expiresAt`); window
@@ -381,6 +383,11 @@ only adds its own tools. One `feature/6.x-*` branch per slice, docs on the branc
 can be switched to the Anthropic API directly (or Claude Platform on AWS) by config, without touching the chat logic.
 **Pattern source:** a friend's site (Firebase auth, per-feature freemium quotas, chat with ~5 tools, "What it can answer"
 panel, my-data tools gated on a linked account). Patterns only, no features copied.
+**Scope (decided Dec 17): the FULL Phase 6 in the template before the new project** (not the short path 6.2e → 6.3).
+Order: 6.2e → model comparison (~10 questions) → 6.3 chat page → 6.2f guardrails → 6.4 observability → 6.5 infra tests
+→ 6.6 validation rest → 6.8 account deletion (Step Functions) = **logical end of Phase 6**. 6.7 before real users
+stays parked (may wait for a real project; must be done before Stripe LIVE mode). Then **Phase 7 Stripe** (decided
+Dec 17, see below). Estimate ≈ 8–10 sessions. Haiku 5.5 quota (support case) switches `ai.model` whenever AWS approves.
 
 ### 6.1 Quotas (free; useful without AI)
 - docs/dynamodb.md first: P2 → AP7. Item `USER#<sub>/USAGE#<feature>` (`used`, `windowStart`, type/createdAt/updatedAt);
@@ -533,6 +540,20 @@ chars, no unbuilt contract fields, guardrails as a separate measured slice. Skip
   `currentPeriodEnd` → set tier FREE), onboarding email sequence (Wait states + SES)
 - NOT a fit: the chat request itself (synchronous, user waits; the loop stays in Java)
 
+## Phase 7 plan (Stripe in the template; decided Dec 17, AFTER Phase 6 ends with 6.8)
+Placeholder, design not written yet. First session = a "Stripe design" section (one-way doors, like "6.2 design")
+before any code. Known direction: hosted Checkout + Customer Portal (no card data in our app), `USER#<sub>/BILLING`
+(P3) + GSI1 `STRIPE#<customerId>` (P4), webhook = the ONLY writer of `tier`, idempotent by Stripe event id, secrets in
+SSM SecureString, test mode only in the template (live mode needs business/bank details + 6.7 done). Hooks into
+earlier work: 6.8 deletion Step Function gets a "cancel subscription" state; 6.3 `UpgradePrompt` button → Checkout;
+6.4 alarms on webhook failures; 6.5 IAM assertions. Optional learning variants (decide in the design): Stripe →
+EventBridge native integration, Step Functions Wait for cancel-at-period-end. Estimate: design + 2–3 build sessions.
+UI (decided Dec 17, built IN Phase 7, not before: the data is Stripe's): "Subscription & Billing" settings page =
+(1) plan card from our tier + `currentPeriodEnd` + "Manage billing" → Stripe Customer Portal (card update, cancel,
+switch plan, invoices, all hosted); (2) optional own billing history list = endpoint that lists the user's invoices
+from Stripe on demand (hosted invoice links), NOT copied into DynamoDB. A Settings area in the sidebar can come
+earlier with 6.8 (home for "Delete my account"); Billing slots in there.
+
 ### Later (per project, not in the template)
 Streaming answers (Lambda response streaming), stored conversations, cost/token logging per user, per-tool quotas
 (e.g. a metered data tool), LINKED_ACCOUNT-style requirements, the project's real tools.
@@ -578,9 +599,11 @@ spike done, option B chosen, **"6.2 design" approved** (Dec 15). **6.2b done** (
 690f84f). **6.2d-1 done** (Dec 16): `ChatService` agent loop, live on Haiku 4.5 (parallel tools, Tier.Required
 explained, off-topic declined), 78 tests. **6.2d-2 built** (Dec 17): `AskAssistant` (POST /v1/ai/chat, validation,
 `ai.chat` log line) in `ChatHandler` (own Lambda, 60 s, only function with `bedrock:InvokeModel` on the `us.` profile),
-`ai` config, gateway model; + **6.1c** quota writes retry-safe (`lastConsumeId`/`lastRefundId`); 95 tests. Next:
-merge → beta, test with curl (3 questions + validation + log line), THEN approve prod; then 6.2e capabilities.
-After Phase 6 (or when an idea is ready) the user starts a NEW project from the template (README checklist).
+`ai` config, gateway model; + **6.1c** quota writes retry-safe (`lastConsumeId`/`lastRefundId`). Deployed beta + prod
+(e664ed7), beta curl test passed. **6.2e built** (Dec 17): `GET /v1/ai/capabilities` (same registry; tools with
+available/requires + quota), 98 tests. Next: deploy 6.2e, then the 10-question model comparison, 6.3, 6.2f guardrails.
+After Phase 6 (ends with 6.8) comes Phase 7 Stripe; then (or when an idea is ready) the user starts a NEW project
+from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).
 Open cosmetic check from 5.2: field errors under the inputs (a space in each name on the hosted profile page).
 Uncommitted doc edits on main (6.1 prod notes) ride along on the next feature branch.

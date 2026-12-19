@@ -786,6 +786,22 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   gap: only the last id is kept (another consume of the same user/feature between attempt and retry). docs/dynamodb.md
 - 5 tests with a scripted DynamoDbClient (`DynamoDbUsageRepositoryRetryTest`). 95 tests (3 live skipped)
 
+### 6.2d-2 + 6.1c deployed (Dec 17, e664ed7)
+- Pipeline green through beta; beta test with curl (umtest2, PRO): "questions left + plan?" → both tools in one round,
+  "PRO, 99 of 100, resets Dec 25" (2 calls, 1,921 in / 114 out, 2.8 s in Lambda, 4.9 s end-to-end on the first call
+  after deploy = SnapStart restore + first connections; later calls 1.0–1.6 s). "PRO insight" → get_pro_insight ran.
+  "Capital of France?" → declined, no tools, still counted. `system` role → 400 Request.ValidationFailed (gateway
+  model); starts with assistant → 400 Validation.Failed `messages[0].role` RoleOrder (Java); no token → 401.
+  `ai.chat` log line has sizes/tokens/tools, no message text. Priming ran twice at snapshot time (read-only: fine)
+- Prod approved, green. Replies use Markdown (`**PRO**`) → 6.3 decides how to render
+
+### 6.2e: GET /v1/ai/capabilities (Dec 17)
+- `GetAssistantCapabilities` in ChatHandler (shares the ONE ToolRegistry with AskAssistant): `{tools: [{name, label,
+  available, requires?}], quota}`. `requires` = the requirement ("PRO") whenever a tool has one, also when available
+  (UI can show a PRO badge); `available` = `requires().metBy(user)`. Locked tools are listed (they sell the upgrade).
+  No model call. CDK: GET route on the same ChatFunction integration, Cognito authorizer, no model
+- 3 tests (FREE: PRO tool locked; PRO: all available + quota; no token 401). 98 tests (3 live skipped)
+
 ---
 
 ## Gotchas collected
