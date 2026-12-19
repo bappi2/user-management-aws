@@ -524,7 +524,9 @@ chars, no unbuilt contract fields, guardrails as a separate measured slice. Skip
   may call Bedrock", authorizer on every method, CORS, Lambda timeouts) in `infra/test`, run in Synth
 - 6.6 Validation rest (was rest of 5.3): 415 for non-JSON bodies (or a `$default` model), names need a non-space
   (`\S`), no control characters in Java (`\p{Cc}`; gateway pattern only after a beta test), optional unknown-property
-  field error, optional 405
+  field error, optional 405. Plus (found Dec 18 in the 6.2e test): wrong method WITH an `Authorization` header →
+  403 `IncompleteSignatureException` → `Request.Failed` (frontend would sign out); map that gateway response type
+  (check INVALID_SIGNATURE vs DEFAULT_4XX) to 404 `Route.NotFound`, re-test with `curl -X POST …/v1/ai/capabilities`
 - 6.7 Before real users (was 5.8; LAST, may wait for a real project): account linking (PreSignUp trigger), root user →
   IAM Identity Center + MFA, `USER_PASSWORD_AUTH` only on beta, prod `retainData` / PITR / deletionProtection,
   reproducible JAR (`project.build.outputTimestamp`)
@@ -569,6 +571,14 @@ Streaming answers (Lambda response streaming), stored conversations, cost/token 
   Fable 5.2 $8/$40. Estimate per question (≤ 4 model calls, ~10k in + 1.2k out): Haiku ≈ $0.0016, Sonnet ≈ $0.03 →
   a PRO user at 100/week ≈ $0.70/month on Haiku. Later: compare Sonnet on ~10 real questions; prompt caching for
   system prompt + tools. Check the US (geographic) profile price vs. global
+- Model comparison (Dec 18, details in WORKLOG): `us.` prices per 1M in/out: Nova Micro $0.035/$0.14, Nova Lite
+  $0.06/$0.24, Nova 2 Lite $0.33/$2.75, Haiku 4.5 $1.10/$5.50 (`us.` ≈ +10% vs the global prices above). Result:
+  Nova 2 Lite 24/24 ($0.86 / 1000 questions), Haiku 4.5 22/24 ($2.20), Nova Lite 22/24 (thinking-tag leaks),
+  Nova Micro 20/24 (wrong time, ignores language). Haiku 5.5 not testable (quota 0): re-run the harness when approved
+- **Model decided (Dec 18, 6.2g): Nova 2 Lite** `us.amazon.nova-2-lite-v1:0` on beta + prod (replaces the Dec 11
+  Haiku 5.5 choice until its quota exists; Haiku 5.5 ≈ $0.22/1000 questions would then be cheaper: re-run the
+  harness). Harness: `MODEL_COMPARISON=1 AWS_REGION=us-west-2 MODELS=a,b RUNS=2 OUT=/path/results.tsv mvn test
+  -Dtest=ModelComparisonLiveTest` (re-run with a new project's real tools before trusting the choice)
 - GOTCHA (Dec 14): Workbench "Error 403 … not available for this account … contact AWS Sales" although the use-case
   form was submitted = the Marketplace agreement was missing (`get-foundation-model-availability` →
   `agreementAvailability NOT_AVAILABLE`, for every Claude model). Fix: `create-foundation-model-agreement` with the
@@ -601,7 +611,9 @@ explained, off-topic declined), 78 tests. **6.2d-2 built** (Dec 17): `AskAssista
 `ai.chat` log line) in `ChatHandler` (own Lambda, 60 s, only function with `bedrock:InvokeModel` on the `us.` profile),
 `ai` config, gateway model; + **6.1c** quota writes retry-safe (`lastConsumeId`/`lastRefundId`). Deployed beta + prod
 (e664ed7), beta curl test passed. **6.2e built** (Dec 17): `GET /v1/ai/capabilities` (same registry; tools with
-available/requires + quota), 98 tests. Next: deploy 6.2e, then the 10-question model comparison, 6.3, 6.2f guardrails.
+available/requires + quota), 98 tests; deployed beta (c04b913, Dec 18), beta curl passed; prod awaiting approval.
+Prod deployed too. **Model comparison done** (Dec 18): Nova 2 Lite chosen; **6.2g built** (model switch, `windowDays`
+in get_my_usage, "reply in the user's language", harness in repo). Next: deploy 6.2g, then 6.3, 6.2f guardrails.
 After Phase 6 (ends with 6.8) comes Phase 7 Stripe; then (or when an idea is ready) the user starts a NEW project
 from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).

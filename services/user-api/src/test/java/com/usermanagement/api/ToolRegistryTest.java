@@ -195,8 +195,8 @@ class ToolRegistryTest {
         assertEquals(3, chat.get("limit").asInt());
         assertEquals(2, chat.get("remaining").asInt());
         assertEquals("2026-12-08T10:00:00Z", chat.get("resetAt").asText());
+        assertEquals(7, chat.get("windowDays").asInt()); // "how many per week?" needs the window length
     }
-
     @Test
     void proDemoToolNeedsPro() {
         ToolRegistry registry = new ToolRegistry(List.of(new ProDemoTool()), MAX_BYTES);
