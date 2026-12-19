@@ -1,6 +1,7 @@
 package com.usermanagement.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
@@ -171,6 +172,45 @@ class ChatHandlerTest {
         assertEquals("Request.InvalidJson", body(call("{\"messages\":[null]}", USER_ID)).get("code").asText());
     }
 
+    // --- GET /v1/ai/capabilities (6.2e) -----------------------------------------------
+
+    @Test
+    void capabilitiesShowEveryToolWithLockedOnesMarked() throws Exception {
+        var response = handler.handleRequest(get("/v1/ai/capabilities", USER_ID), null);
+        var tools = body(response).get("tools");
+
+        assertEquals(200, response.getStatusCode());
+        assertEquals(3, tools.size());   // same registry as the model: locked tools are listed too
+        assertEquals("get_my_profile", tools.get(0).get("name").asText());
+        assertTrue(tools.get(0).get("available").asBoolean());
+        assertFalse(tools.get(0).has("requires"));   // no requirement → no field
+        var pro = tools.get(2);
+        assertEquals("get_pro_insight", pro.get("name").asText());
+        assertFalse(pro.get("available").asBoolean());   // Jane is FREE
+        assertEquals("PRO", pro.get("requires").asText());
+        assertFalse(pro.get("label").asText().isBlank());
+        assertEquals(0, ai.requests().size());   // free: no model call
+    }
+
+    @Test
+    void capabilitiesShowTheQuotaAndProUsersSeeEverythingAvailable() throws Exception {
+        users.insert(new User("pro-1", "pat@example.com", "Pat", "Pro", Tier.PRO, 0));
+        ai.then(FakeAiClient.text("ok"));
+        call(ONE_QUESTION, "pro-1");
+
+        var body = body(handler.handleRequest(get("/v1/ai/capabilities", "pro-1"), null));
+
+        body.get("tools").forEach(tool -> assertTrue(tool.get("available").asBoolean(), tool.toString()));
+        assertEquals("PRO", body.get("tools").get(2).get("requires").asText());   // still shown as a PRO feature
+        assertEquals(1, body.get("quota").get("used").asInt());
+        assertEquals(100, body.get("quota").get("limit").asInt());
+    }
+
+    @Test
+    void capabilitiesWithoutIdentityReturn401() {
+        assertEquals(401, handler.handleRequest(get("/v1/ai/capabilities", null), null).getStatusCode());
+    }
+
     // --- SnapStart priming --------------------------------------------------------
 
     @Test
@@ -197,6 +237,10 @@ class ChatHandlerTest {
                 .withResource("/v1/ai/chat")
                 .withBody(body)
                 .withRequestContext(context);
+    }
+
+    private static APIGatewayProxyRequestEvent get(String resource, String userId) {
+        return request(null, userId).withHttpMethod("GET").withResource(resource);
     }
 
     /** "field:code" of every field error. */

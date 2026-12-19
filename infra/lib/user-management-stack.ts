@@ -478,11 +478,19 @@ export class UserManagementStack extends Stack {
       },
     });
 
-    v1.addResource('ai').addResource('chat').addMethod('POST', new apigw.LambdaIntegration(chatAlias), {
+    const aiResource = v1.addResource('ai');   // same construct ID 'ai' as before → no resource replaced
+    const chatIntegration = new apigw.LambdaIntegration(chatAlias);
+    aiResource.addResource('chat').addMethod('POST', chatIntegration, {
       authorizer,
       authorizationType: apigw.AuthorizationType.COGNITO,
       requestValidator: bodyValidator,
       requestModels: { 'application/json': chatModel },
+    });
+
+    // 6.2e: GET /v1/ai/capabilities → same ChatFunction (it owns the tool registry); no Bedrock call
+    aiResource.addResource('capabilities').addMethod('GET', chatIntegration, {
+      authorizer,
+      authorizationType: apigw.AuthorizationType.COGNITO,
     });
     // ---------- Upload the built React app ----------
     const webDist = path.join(__dirname, '../../apps/web/dist');

@@ -57,7 +57,10 @@ public final class ChatHandler extends ApiHandler {
                 new GetMyUsageTool(quotas),
                 new ProDemoTool()), maxToolOutputBytes);
         ChatService chat = new ChatService(ai, tools, quotas, settings, clock);
-        return List.of(new AskAssistant(users, chat));
+        // same registry → panel = model's tool list
+        return List.of(
+                new AskAssistant(users, chat),
+                new GetAssistantCapabilities(users, tools, quotas));   
     }
 
     /**
