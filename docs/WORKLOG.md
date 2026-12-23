@@ -840,6 +840,35 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   the 7-day window); Nova 2 Lite 23/24 → the 1 "fail" was the regex false positive above. 99 tests (4 skipped)
 - `cdk diff` beta: ChatFunction policy swaps the Haiku 4.5 ARNs for Nova 2 Lite (profile + foundation model),
   `AI_MODEL` changes, JAR hash + Lambda versions. No replacement
+- Deploy: first merge (ef4de36) changed only the PROD model line → beta ran the new code on Haiku 4.5 (caught by
+  checking the `live` alias's AI_MODEL + the log's token profile; prod approval held). Fix ada625c / e0003d4, run
+  de9bf86a. Beta curl (umtest2, Spanish): Spanish reply, 5 used / 95 left, right resetAt, `get_my_usage`; log
+  2,451 in / 69 out, 2 calls, 2.3 s (Nova profile) ≈ $0.001. Wording nit: "95 preguntas por semana" (= left this
+  week), same slip on Haiku → maybe one prompt rule in 6.3. Lesson: after a config change, verify the deployed value
+  (`get-function-configuration --qualifier live`), not just a good-looking answer
+
+### 6.3: Chat page (Dec 19)
+- Decided: replies rendered with `react-markdown` (10.1), LAZY-loaded with the page (`React.lazy` + `Suspense`):
+  main bundle 128.7 KB gz (+1 KB), AssistantPage chunk 37 KB gz (only on /app/assistant). Whitelist p/strong/em/
+  ul/ol/li/code/br, `skipHtml`, `unwrapDisallowed`: NO links (phishing) and NO images (an injected image URL leaks
+  data when it loads)
+- `/app/assistant` + sidebar "Assistant" (not tier-gated: FREE has 3 questions). Capabilities panel ("What I can
+  answer", locked tools with tier badge) on the empty state; quota line "N of M left · more on <local time>";
+  "Looked up: <labels>" under answers (toolsUsed → labels from capabilities); Thinking… indicator; Enter sends,
+  Shift+Enter new line; New conversation. Errors: 429 → input disabled + reset time + UpgradePrompt for non-PRO;
+  503 → "wasn't counted, try again"; others → message + requestId; auth → sign out. A failed question is put back
+  in the input box (nothing lost)
+- `chat/history.ts` `historyToSend`: assistant replies > 2,000 chars shortened (the model may write more than the
+  server accepts back), oldest user+assistant pairs dropped until ≤ 20 messages / ≤ 20,000 chars (still user-first,
+  alternating); checked with a small node script (3 cases)
+- `api.ts`: `sendChat`, `getCapabilities`, `Usage`, `ChatMessage`; `ApiError.isQuotaError` / `isAiUnavailable`;
+  ProblemDetails `resetAt`. Privacy page: "The assistant" section (Bedrock, US, no training, not stored, logs keep
+  counts only)
+- Local test (Dec 23, `npm run dev` → beta, Google user FREE): Markdown list rendered, "Looked up: Your profile and
+  plan", pricing question declined (no invented price), 3/3 used → header "0 of 3", input disabled, "More on Wed,
+  Dec 30, 3:19 PM" (local time) + UpgradePrompt. Files identical to the scratch build. Found: the model named an
+  internal tool (`get_pro_insight`) in an answer → 6.3b prompt rule; "what can PRO do?" has no data (no plan
+  description tool) → a real project describes its plans (tool or prompt), not a template fix
 
 ---
 

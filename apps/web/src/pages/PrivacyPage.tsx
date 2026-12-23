@@ -12,7 +12,13 @@ export function PrivacyPage() {
         <li>Your password is handled by Amazon Cognito; {APP_NAME} never sees or stores it.</li>
         <li>Sign-in tokens in your browser's local storage, so you stay signed in.</li>
       </ul>
-
+      <h2>The assistant</h2>
+      <p>
+        Questions you ask the assistant are sent to Amazon Bedrock (AWS, US regions) together with the account
+        data needed to answer them. AWS doesn't use them to train models, and we don't store the conversation:
+        it stays in your browser until you reload the page. Our logs keep only counts (length, timing), never
+        the text.
+      </p>
       <h2>Where</h2>
       <p>Amazon Web Services, region us-west-2 (Oregon, USA).</p>
 

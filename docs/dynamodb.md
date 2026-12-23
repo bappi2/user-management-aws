@@ -100,6 +100,23 @@ Cost: usually one write (1 write unit); a new window costs two.
 
 (P1, tutorial progress, is built: AP6. P2, usage quotas, became AP7–AP9.)
 
+## B2B option (documented Dec 19, NOT built)
+
+Today every item belongs to one person (`pk = USER#<sub>`): right for B2C (individuals pay). If a project's customers
+are companies paying for their members, the owner of billing, quotas and data becomes a workspace:
+
+| Item | Key (pk / sk) | Notes |
+|---|---|---|
+| Workspace settings | `WORKSPACE#<id>` / `SETTINGS` | name, owner, plan (the tier moves here) |
+| Membership | `WORKSPACE#<id>` / `MEMBER#<sub>` | role OWNER / ADMIN / MEMBER; GSI1 `USER#<sub>` → "my workspaces" |
+| Invitation | `WORKSPACE#<id>` / `INVITATION#<id>` | email, role, `expiresAt` (TTL) |
+| Billing, usage | `WORKSPACE#<id>` / `BILLING`, `USAGE#<feature>` | shared subscription + shared quotas |
+
+What changes: every request needs "which workspace + is this user a member with this role" (tenant isolation:
+the workspace id comes from the path/claims and is ALWAYS checked against MEMBER#, never trusted from input);
+Stripe customer = workspace; deletion = leave vs. delete workspace + ownership transfer; AI tools read workspace
+data. Decide B2C vs B2B per project BEFORE its first data model (one-way door).
+
 ## Rules for adding a new access pattern
 
 1. **Add a row to the table above before writing code:** pattern, operation, key, condition, IAM.

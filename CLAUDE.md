@@ -109,6 +109,13 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   PostConfirmation writes FREE. Read from DynamoDB on every gated call (not from the token: upgrades apply on the next
   request). `TierCheck.require(user, Tier.PRO)` → 403 Problem Details `Tier.Required`. API Gateway only checks
   identity; Java checks the tier. Users can't change their tier (no API); today: `aws dynamodb update-item` by hand
+- Role ≠ plan ≠ status (decided Dec 19, from an external review; one-way door): **plan** = `tier` (FREE/PRO, paid,
+  DynamoDB, set by Stripe in Phase 7); **role** = what staff may do (USER/ADMIN/SUPPORT) = Cognito group in the token
+  (`cognito:groups`), NEVER derived from a plan; **status** = ACTIVE/SUSPENDED/DELETING on PROFILE (missing =
+  ACTIVE; added with 6.8). Admin endpoints check the role server-side + audit log, when they exist
+- B2C today (decided Dec 19): everything is owned by `USER#<sub>`. If an idea turns out B2B (companies pay for
+  members), the owner becomes `WORKSPACE#<id>` (members, invitations, shared billing + quotas, tenant isolation):
+  documented in docs/dynamodb.md "B2B option", NOT built; decide per project before its first data model
 - Chat endpoint (6.2d-2): `ai.ChatHandler` (extends ApiHandler, own Lambda `<name>-<stage>-chat`) → `AskAssistant`
   validates (Java authoritative; gateway model `ChatRequest` = shape) → ChatService. Settings via AI_* env vars from
   `config.ai`. Tools are registered in `ChatHandler.endpoints` (a new project adds its tools there).
@@ -207,6 +214,11 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   - Tutorial (4.4c): content + `CURRENT_TUTORIAL_VERSION` in src/tutorial/steps.ts (bump = everyone sees it once);
     `<Tutorial>` in AppLayout opens when `me.tutorialVersion < CURRENT` or on "Replay tutorial". Done/Skip both save
     (PUT version → reload); closes immediately, a failed save just shows it again next visit. Replay never saves
+  - Assistant (6.3): `/app/assistant` (AssistantPage, lazy via `React.lazy`: react-markdown only in that chunk).
+    Replies via `chat/MarkdownReply` (whitelist, no links/images/HTML: model output is untrusted). Conversation in
+    component state only. `chat/history.ts` mirrors the server limits (20 / 2,000 / 20,000: keep in sync with
+    AskAssistant + gateway model) and drops the oldest pairs. 429 `Quota.Exceeded` → disabled input + reset time;
+    503 `Ai.Unavailable` → retry message (refunded)
   - GOTCHA: `npm run dev` does NOT type-check: a missing import is a blank page (ReferenceError in the Console).
     Run `npx tsc -b` when the page is blank. Router hooks throw outside `<BrowserRouter>`
   - Config: `config.ts` loadConfig() → dev uses .env.local (scripts/env-from-stack.sh, VITE_* vars incl.
@@ -387,7 +399,9 @@ panel, my-data tools gated on a linked account). Patterns only, no features copi
 Order: 6.2e → model comparison (~10 questions) → 6.3 chat page → 6.2f guardrails → 6.4 observability → 6.5 infra tests
 → 6.6 validation rest → 6.8 account deletion (Step Functions) = **logical end of Phase 6**. 6.7 before real users
 stays parked (may wait for a real project; must be done before Stripe LIVE mode). Then **Phase 7 Stripe** (decided
-Dec 17, see below). Estimate ≈ 8–10 sessions. Haiku 5.5 quota (support case) switches `ai.model` whenever AWS approves.
+Dec 17), then **Phase 8 feedback** (decided Dec 19), see below. **Template freeze after Phase 8** (decided Dec 19):
+then the first real idea (customer conversations can start anytime, in parallel). Everything else from the Dec 19
+review is "build per project when needed, backport if reusable" (see "Per project, backport if reusable"). Estimate ≈ 8–10 sessions. Haiku 5.5 quota (support case) switches `ai.model` whenever AWS approves.
 
 ### 6.1 Quotas (free; useful without AI)
 - docs/dynamodb.md first: P2 → AP7. Item `USER#<sub>/USAGE#<feature>` (`used`, `windowStart`, type/createdAt/updatedAt);
@@ -519,7 +533,10 @@ chars, no unbuilt contract fields, guardrails as a separate measured slice. Skip
 
 ### 6.4–6.7 Hardening (the deferred Phase 5 items)
 - 6.4 Observability (was 5.5): API access logs (JSON; gateway requestIds become searchable), X-Ray, alarms → SNS
-  (5xx, throttles, AI latency/failures), `Cache-Control: no-store` on API responses. Cents/month, X-Ray free tier
+  (5xx, throttles, AI latency/failures), `Cache-Control: no-store` on API responses. Cents/month, X-Ray free tier.
+  Plus AI cost controls (Dec 19; billing alert + per-user quota aren't enough): **kill switch** (`AI_ENABLED` read at
+  request time, e.g. SSM parameter with a short cache → 503 `Ai.Disabled` without a deploy, FREE + PRO alike) and a
+  **global daily token alarm** (metric from the `ai.chat` log line: inputTokens/outputTokens → alarm → SNS)
 - 6.5 Infra tests (was 5.6): `Template.fromStack` assertions (retention, exact IAM actions incl. "only the chat function
   may call Bedrock", authorizer on every method, CORS, Lambda timeouts) in `infra/test`, run in Synth
 - 6.6 Validation rest (was rest of 5.3): 415 for non-JSON bodies (or a `$default` model), names need a non-space
@@ -537,7 +554,9 @@ chars, no unbuilt contract fields, guardrails as a separate measured slice. Skip
   states: Query `pk = USER#<sub>` (P5) → Map: DeleteItem each item → Cognito `AdminDeleteUser` → done; Retry/Catch per
   state, failures visible in the console. Mostly SDK service integrations (DynamoDB, Cognito): little or no Lambda.
   Frontend: confirm dialog → sign out. Cost: Standard workflows ≈ $0.025 per 1,000 state transitions, free tier
-  4,000 transitions/month
+  4,000 transitions/month. Adds account `status` (first DELETING, set before the workflow starts; every endpoint
+  rejects non-ACTIVE users in `CurrentUser`); SUSPENDED comes with an admin action later. Home: a Settings area in
+  the sidebar ("Delete my account")
 - Later candidates: data export (Query → JSON in S3 → presigned link), Stripe "cancel at period end" (Wait until
   `currentPeriodEnd` → set tier FREE), onboarding email sequence (Wait states + SES)
 - NOT a fit: the chat request itself (synchronous, user waits; the loop stays in Java)
@@ -550,11 +569,36 @@ SSM SecureString, test mode only in the template (live mode needs business/bank 
 earlier work: 6.8 deletion Step Function gets a "cancel subscription" state; 6.3 `UpgradePrompt` button → Checkout;
 6.4 alarms on webhook failures; 6.5 IAM assertions. Optional learning variants (decide in the design): Stripe →
 EventBridge native integration, Step Functions Wait for cancel-at-period-end. Estimate: design + 2–3 build sessions.
+Must cover (Dec 19 review): monthly + annual prices, free trial, upgrade/downgrade, cancel at period end, failed
+payments (`past_due` → grace → FREE), duplicate events (event id) AND **reconciliation**: events arrive late, out of
+order or never → the webhook re-reads the subscription from the Stripe API instead of trusting the event body, plus
+a scheduled sync (e.g. daily EventBridge Scheduler) that corrects drift. Compare by Stripe's `created`/status, never
+by arrival order.
 UI (decided Dec 17, built IN Phase 7, not before: the data is Stripe's): "Subscription & Billing" settings page =
 (1) plan card from our tier + `currentPeriodEnd` + "Manage billing" → Stripe Customer Portal (card update, cancel,
 switch plan, invoices, all hosted); (2) optional own billing history list = endpoint that lists the user's invoices
 from Stripe on demand (hosted invoice links), NOT copied into DynamoDB. A Settings area in the sidebar can come
 earlier with 6.8 (home for "Delete my account"); Billing slots in there.
+
+## Phase 8 plan (in-app feedback; decided Dec 19, AFTER Phase 7 Stripe)
+Placeholder, design not written yet. Idea from an external review; the user knows the pattern from Amazon internal
+tools. "Send feedback" in the app: Report a problem / Request a feature / Suggest an improvement / Contact support.
+Direction: item `USER#<sub>/FEEDBACK#<timestamp>` (+ GSI for "all NEW feedback" admin listing; add the row to
+docs/dynamodb.md first), tier + Stripe status attached, a quota against spam, page URL + app version (no chat text).
+Notify the owner via SNS email subscription (no domain/SES needed). Learning option (user wants Streams practice):
+DynamoDB Stream → Lambda or EventBridge Pipes → SNS. 6.8 account deletion must delete FEEDBACK# items too.
+Small read-only admin list later (role ≠ tier: admin via Cognito group, never via PRO).
+
+### Per project, backport if reusable (Dec 19 review; NOT template phases)
+Build in the first real project when it needs them, then copy what proved reusable back into the template:
+read-only admin dashboard (users, usage, plans; then privileged actions + audit log), product analytics behind our
+own `track(event)` interface (provider e.g. PostHog later; no PII / chat text in events; several funnels already
+answerable from DynamoDB + `ai.chat` logs), transactional email via SES (needs a custom domain + SES production
+access), feature flags beyond config (AWS AppConfig), marketing / pricing / FAQ / terms pages + SEO (SPA indexes
+poorly: prerender or a static site), a **waitlist page per idea** (cheap, early validation), prompt versioning + AI
+evals in CI (start from `ModelComparisonLiveTest`), per-user rate limit (API Gateway usage plans or a DynamoDB
+counter). Deliberately skipped: a `create-startup` generator (2–3 projects don't pay for it; README checklist +
+`infra/config/app.ts`), multi-region, microservices, RAG, real-time, mobile, referrals.
 
 ### Later (per project, not in the template)
 Streaming answers (Lambda response streaming), stored conversations, cost/token logging per user, per-tool quotas
@@ -613,8 +657,11 @@ explained, off-topic declined), 78 tests. **6.2d-2 built** (Dec 17): `AskAssista
 (e664ed7), beta curl test passed. **6.2e built** (Dec 17): `GET /v1/ai/capabilities` (same registry; tools with
 available/requires + quota), 98 tests; deployed beta (c04b913, Dec 18), beta curl passed; prod awaiting approval.
 Prod deployed too. **Model comparison done** (Dec 18): Nova 2 Lite chosen; **6.2g built** (model switch, `windowDays`
-in get_my_usage, "reply in the user's language", harness in repo). Next: deploy 6.2g, then 6.3, 6.2f guardrails.
-After Phase 6 (ends with 6.8) comes Phase 7 Stripe; then (or when an idea is ready) the user starts a NEW project
+in get_my_usage, "reply in the user's language", harness in repo), deployed beta (e0003d4, Nova verified on the
+`live` alias + log); prod too. **6.3 chat page built** (Dec 19, react-markdown lazy + whitelist, history trimming,
+429/503 handling). Local test passed (Dec 23). Next: deploy 6.3, then 6.3b = remove demo POST /v1/demo/quota
+(+ get-export check) + prompt rule "never mention tool names", then 6.2f guardrails.
+After Phase 6 (ends with 6.8) comes Phase 7 Stripe, then Phase 8 feedback; then (or when an idea is ready) the user starts a NEW project
 from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).
 Open cosmetic check from 5.2: field errors under the inputs (a space in each name on the hosted profile page).

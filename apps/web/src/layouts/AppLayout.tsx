@@ -22,6 +22,7 @@ export function AppLayout() {
         <nav className="sidenav">
           <NavLink to="/app" end>Home</NavLink>
           <NavLink to="/app/profile">Profile</NavLink>
+          <NavLink to="/app/assistant">Assistant</NavLink>
           <NavLink to="/app/pro" className={hasTier(me, 'PRO') ? undefined : 'locked'}>
             {hasTier(me, 'PRO') ? 'Pro feature' : '🔒 Pro feature'}
           </NavLink>
