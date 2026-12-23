@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router';
 import './App.css';
 import { GuestOnly } from './auth/GuestOnly';
@@ -19,7 +20,8 @@ import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { MeProvider } from './me/MeProvider';
 import { ProPage } from './pages/app/ProPage';
 
-
+// Lazy: its code (incl. react-markdown, +36 KB gz) downloads only when the page opens
+const AssistantPage = lazy(() => import('./pages/app/AssistantPage'));
 
 
 /** The whole site map. Layout routes (no path) wrap their children via <Outlet />. */
@@ -52,6 +54,10 @@ function App() {
             <Route index element={<HomePage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="pro" element={<ProPage />} />
+            <Route
+              path="assistant"
+              element={<Suspense fallback={<p className="hint">Loading…</p>}><AssistantPage /></Suspense>}
+            />
 
           </Route>
         </Route>
