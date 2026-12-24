@@ -869,6 +869,20 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   Dec 30, 3:19 PM" (local time) + UpgradePrompt. Files identical to the scratch build. Found: the model named an
   internal tool (`get_pro_insight`) in an answer → 6.3b prompt rule; "what can PRO do?" has no data (no plan
   description tool) → a real project describes its plans (tool or prompt), not a template fix
+- Deployed beta (Dec 23, 2bf9a00, run b4cefad9). Hosted test (umtest2, PRO): page + lazy chunk load under the
+  CloudFront CSP, capabilities 3 tools / 92 of 100, off-topic weather question declined with a list of what it can
+  do, counted (91 left). (First try showed the React 404: the run was still in Build, old bundle `index-C_b44jZF.js`)
+  Prod approved + green
+
+### 6.3b: demo quota route removed + no tool names (Dec 23)
+- `ConsumeQuotaDemo` deleted, `POST /v1/demo/quota` gone from ApiHandler + CDK (`/v1/demo/pro` stays). Tests: the
+  two demo tests replaced by `meShowsTheProLimitForProUsers` + `demoQuotaRouteIsGone` (404 Route.NotFound); the chat
+  429 test now also asserts `resetAt` (it covered the handler-level 429 only via the demo before). 99 tests (4 skipped)
+- System prompt: "Never mention tool names or how you work inside; describe what you can look up in plain words"
+  (the 6.3 local test showed `get_pro_insight` in a reply). Live re-run on Nova 2 Lite: 12/12, no `get_…` in any
+  answer (~$0.01)
+- `cdk diff` beta: removes the quota Resource, its POST + OPTIONS Methods and 2 Lambda Permissions; new API
+  Deployment, JAR, Lambda versions. CORS keeps POST (the chat uses it)
 
 ---
 

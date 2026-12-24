@@ -130,7 +130,7 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   the expensive work) → 429 `Quota.Exceeded` with Problem Details extension `resetAt`; `Quotas.refund(user, usage)`
   only when WE failed (same window only, never below 0); refusals/"no" answers still count. `Clock` injected
   (`Clock.fixed` in tests). GET /me returns `usage: {AI_CHAT: {used, limit, remaining, resetAt?}}` (loops over the
-  enum). Demo `POST /v1/demo/quota` (`ConsumeQuotaDemo`, replaced by the chat in 6.2). First POST route → CORS
+  enum). Demo `POST /v1/demo/quota` (`ConsumeQuotaDemo`) removed in 6.3b (the chat is the metered feature now). First POST route → CORS
   allowMethods includes POST. `ApiHandler` builds ONE DynamoDB client for both repositories
 - Tutorial (4.3d): `tutorialVersion` number on PROFILE (not written at insert: missing = 0; insert Map.of is at its
   10-pair max). GET /me returns it; PUT /v1/users/me/tutorial `{"version": n}` (model: integer ≥ 1; Java `atLeast`)
@@ -659,8 +659,9 @@ available/requires + quota), 98 tests; deployed beta (c04b913, Dec 18), beta cur
 Prod deployed too. **Model comparison done** (Dec 18): Nova 2 Lite chosen; **6.2g built** (model switch, `windowDays`
 in get_my_usage, "reply in the user's language", harness in repo), deployed beta (e0003d4, Nova verified on the
 `live` alias + log); prod too. **6.3 chat page built** (Dec 19, react-markdown lazy + whitelist, history trimming,
-429/503 handling). Local test passed (Dec 23). Next: deploy 6.3, then 6.3b = remove demo POST /v1/demo/quota
-(+ get-export check) + prompt rule "never mention tool names", then 6.2f guardrails.
+429/503 handling). Local test passed (Dec 23). 6.3 deployed beta + prod (2bf9a00). **6.3b built**
+(Dec 23): demo POST /v1/demo/quota removed (Java + CDK) + prompt rule "never mention tool names". Next: deploy 6.3b +
+`get-export` check that /v1/demo/quota is gone from the stage, then 6.2f guardrails.
 After Phase 6 (ends with 6.8) comes Phase 7 Stripe, then Phase 8 feedback; then (or when an idea is ready) the user starts a NEW project
 from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).

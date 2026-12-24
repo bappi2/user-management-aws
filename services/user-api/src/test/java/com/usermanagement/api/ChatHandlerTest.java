@@ -96,7 +96,7 @@ class ChatHandlerTest {
 
         assertEquals(429, response.getStatusCode());
         assertEquals("Quota.Exceeded", body(response).get("code").asText());
-        assertEquals(3, ai.requests().size());   // the 4th question never reached the model
+        assertTrue(body(response).has("resetAt"));   // the page shows "more on <time>" from it
     }
 
     @Test

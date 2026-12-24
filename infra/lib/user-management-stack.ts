@@ -444,11 +444,6 @@ export class UserManagementStack extends Stack {
       authorizer,
       authorizationType: apigw.AuthorizationType.COGNITO,
     });
-    // 6.1: demo of a metered endpoint (Java returns 429 Quota.Exceeded after the tier's limit)
-    demo.addResource('quota').addMethod('POST', integration, {
-      authorizer,
-      authorizationType: apigw.AuthorizationType.COGNITO,
-    });
 
     // 6.2: POST /v1/ai/chat → ChatFunction. Model = shape (contract limits); Java checks the rest (roles, 20,000 total)
     const chatModel = api.addModel('ChatModel', {
