@@ -35,6 +35,7 @@ public final class ChatService {
             - If a tool result has the code Tier.Required, explain that this needs the plan named in "required".
             - Times in tool results are UTC (ISO-8601).
             - Reply in the language the user writes in.
+            - Never mention tool names or how you work inside; describe what you can look up in plain words.
             - Keep answers short and friendly.""";
 
     /** Added to the system prompt for the last call: tools stay listed (Bedrock needs them while the history

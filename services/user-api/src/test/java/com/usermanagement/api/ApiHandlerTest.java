@@ -195,27 +195,15 @@ class ApiHandlerTest {
     }
 
     @Test
-    void demoQuotaAllowsThreeThenReturns429() throws Exception {
-        for (int i = 1; i <= 3; i++) {
-            var response = call("POST", "/v1/demo/quota", null, USER_ID);
-            assertEquals(200, response.getStatusCode());
-            assertEquals(i, body(response).get("usage").get("used").asInt());
-        }
+    void meShowsTheProLimitForProUsers() throws Exception {
+        var chat = body(call("GET", "/v1/users/me", null, PRO_USER_ID)).get("usage").get("AI_CHAT");
 
-        var response = call("POST", "/v1/demo/quota", null, USER_ID);
-        var problem = body(response);
-        assertEquals(429, response.getStatusCode());
-        assertEquals("Quota.Exceeded", problem.get("code").asText());
-        assertEquals(true, problem.has("resetAt"));
-        assertEquals(0, body(call("GET", "/v1/users/me", null, USER_ID)).get("usage").get("AI_CHAT")
-                .get("remaining").asInt());
+        assertEquals(100, chat.get("limit").asInt());
     }
 
     @Test
-    void proUserGetsTheProLimit() throws Exception {
-        var chat = body(call("POST", "/v1/demo/quota", null, PRO_USER_ID)).get("usage");
-
-        assertEquals(100, chat.get("limit").asInt());
+    void demoQuotaRouteIsGone() throws Exception {   // 6.3b: replaced by POST /v1/ai/chat (ChatHandler)
+        assertEquals(404, call("POST", "/v1/demo/quota", null, USER_ID).getStatusCode());
     }
 
 

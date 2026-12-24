@@ -8,7 +8,6 @@ import com.amazonaws.services.lambda.runtime.logging.LogLevel;
 import com.usermanagement.api.http.ApiException;
 import com.usermanagement.api.http.HttpResponses;
 import com.usermanagement.api.http.Json;
-import com.usermanagement.api.quotas.ConsumeQuotaDemo;
 import com.usermanagement.api.quotas.DynamoDbUsageRepository;
 import com.usermanagement.api.quotas.Quotas;
 import com.usermanagement.api.users.DynamoDbUserRepository;
@@ -62,8 +61,7 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
                 new UpdateUserProfile(users),
                 new GetMe(users, quotas),
                 new GetProDemo(users),
-                new UpdateTutorialProgress(users),
-                new ConsumeQuotaDemo(users, quotas)), allowedOrigins);
+                new UpdateTutorialProgress(users)), allowedOrigins);
     }
 
     /** For handlers with other endpoints (ChatHandler): same routing, CORS and error handling. */
