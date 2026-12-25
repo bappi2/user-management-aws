@@ -30,6 +30,7 @@ export interface StageConfig {
     readonly maxTokens: number;           // output cap per model call
     readonly maxToolOutputBytes: number;  // a bigger tool result becomes an error result
     readonly timeoutSeconds: number;      // chat Lambda timeout (> 29 s: a late answer still finishes cleanly)
+    readonly guardrail: boolean;          // 6.2f: Bedrock guardrail on question + answer (~+35% per question; prod off until real users)
   };
 
 }

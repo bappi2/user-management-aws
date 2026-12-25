@@ -7,6 +7,7 @@ import com.usermanagement.api.ai.BedrockConverseAiClient;
 import com.usermanagement.api.ai.ChatReply;
 import com.usermanagement.api.ai.ChatService;
 import com.usermanagement.api.ai.ChatSettings;
+import com.usermanagement.api.ai.ContentGuard;
 import com.usermanagement.api.ai.ToolRegistry;
 import com.usermanagement.api.ai.tools.GetMyProfileTool;
 import com.usermanagement.api.ai.tools.GetMyUsageTool;
@@ -43,8 +44,8 @@ class ChatServiceLiveTest {
         Quotas quotas = new Quotas(new InMemoryUsageRepository(), Clock.systemUTC());
         ToolRegistry tools = new ToolRegistry(
                 List.of(new GetMyProfileTool(), new GetMyUsageTool(quotas), new ProDemoTool()), 8192);
-        ChatService chat = new ChatService(new BedrockConverseAiClient(AwsClients.bedrockRuntime(), MODEL), tools,
-                quotas, ChatSettings.DEFAULTS, Clock.systemUTC());
+        ChatService chat = new ChatService(new BedrockConverseAiClient(AwsClients.bedrockRuntime(), MODEL),
+                ContentGuard.OFF, tools, quotas, ChatSettings.DEFAULTS, Clock.systemUTC());
 
         long start = System.currentTimeMillis();
         ChatReply reply = chat.chat(fay, List.of(AiMessage.user(question)));

@@ -139,7 +139,9 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   old item present → lower/equal = no-op 204; no item → 404
 - GOTCHA: removing a REST API route via CDK can leave it live in the stage (Deployment snapshot is taken before
   CFN cleanup deletes the old Method). After removing routes, verify the stage with
-  `aws apigateway get-export --stage-name <stage> --export-type oas30` and `create-deployment` if needed
+  `aws apigateway get-export --stage-name <stage> --export-type oas30` and `create-deployment` if needed (hit twice:
+  6.3b on Dec 24; after `create-deployment` the old route answers for ~30 s more, then 404). Run it AFTER the stage's
+  pipeline deploy, per stage (beta and prod each)
 - GOTCHA: API Gateway request models are per Content-Type; a non-JSON content type skips body validation.
   Java validation stays authoritative
 - Lambda runtime: Java 21 on arm64, 1024 MB, low-level DynamoDB client + url-connection-client, SDK timeouts 3s/1s,
@@ -520,6 +522,43 @@ measure cost (billed per text processed per policy, roughly the model's cost aga
 pricing page), then decide for prod. Later candidate: contextual grounding check (catches invented numbers).
 Main benefit today: brand risk (offensive output); data theft is already blocked by token-derived users.
 Turn on before real users (6.7 spirit).
+**6.2f details (explained Dec 24, corrected the same day after an external review):** Guardrail = AWS filter
+OUTSIDE the model (doesn't depend on the model obeying the prompt): INPUT check (prompt attack = jailbreak/injection)
+and OUTPUT check (content filters: hate, insults, sexual, violence, misconduct; LOW/MEDIUM/HIGH). Already prepared:
+`StopReason.BLOCKED` → ChatService's fixed "Sorry, I can't help with that."
+**Design (corrected):** NOT `guardrailConfig` on every Converse call: ChatService loops up to 5 tool rounds + 1 final
+call (measured avg 1.83 calls/question on Nova 2 Lite), each with the whole message list → per-call guardrails would
+re-check the same question up to 6×. Instead check ONCE around the loop with the standalone `ApplyGuardrail` API
+behind a small neutral interface (e.g. `ContentGuard`, like `AiClient`; fake in tests): (1) newest user message
+BEFORE the first model call (blocked → no model tokens spent; **decided Dec 24: a blocked question still counts**,
+deters probing), (2) the final
+reply AFTER the loop → exactly 2 checks per question, cost predictable. The loop itself (ChatService line 85)
+stays unchanged. Unit test: fake model asking for tools several rounds in a row → assert the guard ran exactly
+twice (stops anyone moving it back into the loop). Log line records the text checked (chars/units) → beta cost
+MEASURED, not estimated, before the prod decision. **Decided Dec 24: newest user message + final output only**
+(older messages come from the browser and could be forged; re-checking the full history would cost up to 20 text
+units per question. Accepted gap: the output check catches offensive output whatever caused it; a forged history
+only affects that user's own conversation, other users' data is unreachable by design). Config switch `ai.guardrail` per stage (**beta on, prod off**), IAM `bedrock:ApplyGuardrail` on
+that guardrail only, `guardrail` field in the `ai.chat` log line; beta: jailbreak prompts must block, the 12
+comparison questions must NOT (false positives = the main risk), latency + cost measured.
+**Cost VERIFIED Dec 24** (AWS Pricing API, us-west-2, per 1,000 text units of ≤ 1,000 chars, billed per policy):
+ContentPolicy $0.15 (prompt attack is one of the content filters, no own price), TopicPolicy $0.15, paid PII $0.10
+(regex free), word filters $0, contextual grounding $0.10. The $0.08 prompt-attack / $0.07 content-filter prices are
+the separate GuardrailChecks product (InvokeGuardrailChecks API), not ApplyGuardrail. Check-once design with content
+filters only ≈ 2 units/question ≈ $0.0003 ≈ +35% on Nova 2 Lite ($0.00086); the page doesn't say whether blocked
+requests are billed → the log line's `textUnits` (from the ApplyGuardrail `usage`) answers it.
+External review's illustration (PRO worst case 100/week, Nova 2 Lite $0.37/month): +2 units/question ≈ +35%,
++4 ≈ +70%, +6 ≈ +105%. With the check-once design ≈ 2–4 units/question. **Decision:** build the switch, measure on
+beta, prod OFF until real users (added to 6.7); then pick the policy set for prod.
+**Built Dec 24 (6.2f):** `ContentGuard` (+ `GuardVerdict`, `GuardReport`, `OFF`) / `BedrockContentGuard` (ApplyGuardrail,
+SDK already bundled; throttling/timeout → 503 + refund = fail closed; AccessDenied loud) / `FakeContentGuard`. ChatService
+`guarded()` around the unchanged `loop()`; the time budget starts before the input check. CDK: `CfnGuardrail`
+`<name>-<stage>-chat` (PROMPT_ATTACK input HIGH; HATE/INSULTS/SEXUAL/VIOLENCE/MISCONDUCT MEDIUM in + out) +
+`CfnGuardrailVersion` whose description = hash of the settings (a settings change = new version, the Lambda gets
+the new number in the same deploy); env `AI_GUARDRAIL_ID`/`AI_GUARDRAIL_VERSION` (absent → OFF); outputs
+`GuardrailId`/`GuardrailVersion`; harness `GUARDRAIL_ID=… GUARDRAIL_VERSION=…` for the false-positive check.
+Log: `"guardrail":"off"` or `{checks, textUnits, latencyMs, blockedBy?, filters?}`. GOTCHA: SDK 2.29.52's
+`GuardrailContentPolicyAction` only knows BLOCKED (newer APIs also send NONE): compare to BLOCKED, never `!= NONE`
 
 **Decided Dec 15** (enterprise comparison): cap + time budget (not a cap alone), output cap, token-style limits via
 chars, no unbuilt contract fields, guardrails as a separate measured slice. Skipped on purpose: streaming / async
@@ -546,7 +585,8 @@ chars, no unbuilt contract fields, guardrails as a separate measured slice. Skip
   (check INVALID_SIGNATURE vs DEFAULT_4XX) to 404 `Route.NotFound`, re-test with `curl -X POST …/v1/ai/capabilities`
 - 6.7 Before real users (was 5.8; LAST, may wait for a real project): account linking (PreSignUp trigger), root user →
   IAM Identity Center + MFA, `USER_PASSWORD_AUTH` only on beta, prod `retainData` / PITR / deletionProtection,
-  reproducible JAR (`project.build.outputTimestamp`)
+  reproducible JAR (`project.build.outputTimestamp`), turn on `ai.guardrail` for prod (level chosen from the 6.2f
+  beta measurement)
 
 ### Step Functions practice (user wants to learn it; Dec 1)
 - **6.8 Self-service account deletion** = first Step Function (Standard workflow). Backlog item + the privacy page
@@ -660,8 +700,11 @@ Prod deployed too. **Model comparison done** (Dec 18): Nova 2 Lite chosen; **6.2
 in get_my_usage, "reply in the user's language", harness in repo), deployed beta (e0003d4, Nova verified on the
 `live` alias + log); prod too. **6.3 chat page built** (Dec 19, react-markdown lazy + whitelist, history trimming,
 429/503 handling). Local test passed (Dec 23). 6.3 deployed beta + prod (2bf9a00). **6.3b built**
-(Dec 23): demo POST /v1/demo/quota removed (Java + CDK) + prompt rule "never mention tool names". Next: deploy 6.3b +
-`get-export` check that /v1/demo/quota is gone from the stage, then 6.2f guardrails.
+(Dec 23): demo POST /v1/demo/quota removed (Java + CDK) + prompt rule "never mention tool names". Deployed beta + prod
+(935c646) + `create-deployment` on both stages (stale route gotcha), both verified 11 paths / 404. **6.2f guardrails
+built** (Dec 24, scratch-verified: 111 tests, PMD/SpotBugs 0; `cdk diff` beta = + Guardrail, + GuardrailVersion,
++ ApplyGuardrail IAM, 2 env vars, 2 outputs, JAR; prod = JAR + versions only). **Next: user applies the patch → beta
+test (jailbreaks block, the 12 questions don't, cost/latency from the log) → 6.4.**
 After Phase 6 (ends with 6.8) comes Phase 7 Stripe, then Phase 8 feedback; then (or when an idea is ready) the user starts a NEW project
 from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).

@@ -30,6 +30,7 @@ export const STAGES: Record<Stage, StageConfig> = {
       maxTokens: 1024,
       maxToolOutputBytes: 8192,
       timeoutSeconds: 60,
+      guardrail: true,    // 6.2f: measure cost + false positives here first
     },
   },
   prod: {
@@ -53,6 +54,7 @@ export const STAGES: Record<Stage, StageConfig> = {
       maxTokens: 1024,
       maxToolOutputBytes: 8192,
       timeoutSeconds: 60,
+      guardrail: false,   // 6.2f: on before real users (6.7), level from the beta measurement
     },
   },
 

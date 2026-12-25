@@ -883,8 +883,37 @@ Goal: a foundation for a future app (product idea not decided yet). Work happens
   answer (~$0.01)
 - `cdk diff` beta: removes the quota Resource, its POST + OPTIONS Methods and 2 Lambda Permissions; new API
   Deployment, JAR, Lambda versions. CORS keeps POST (the chat uses it)
+- Deploy (Dec 24, 935c646, run 5c52f277): the route-removal GOTCHA hit again. API resource deleted, but the beta
+  stage's deployment `asn14a` was snapshotted 2 s before CFN cleanup → `get-export` still listed /v1/demo/quota
+  (options + post), POST without token → 401 (live behind the authorizer; with a token Java would answer 404).
+  Fix: `create-deployment --stage-name beta` (i0ej3l) → export clean (11 paths); the old route kept answering 401 for
+  ~30 s (propagation), then 404 `Route.NotFound`. Prod needs the same after its deploy. Also: the user's edit
+  REPLACED the "4th question never reached the model" assertion instead of adding the `resetAt` line → restored
+  on the branch (rides with the next slice). Proposal for 6.5: route check via `get-export` in the SmokeTest
+- Prod approved + green; same stale route (12 paths, 401) → `create-deployment --stage-name prod` (1wg6p8) →
+  11 paths, 404 `Route.NotFound` after ~35 s; /v1/ai/capabilities still 401 without token. **6.3 + 6.3b done**
 
 ---
+
+### 6.2f: Bedrock guardrail on beta (Dec 24)
+**What:** a content check outside the model (Bedrock Guardrails, standalone `ApplyGuardrail` API) around the chat
+loop: the newest user message before the first model call, the final reply after the loop. Exactly 2 checks per
+question, however many tool rounds (a unit test pins it). Beta on, prod off (`ai.guardrail`).
+**Why not `guardrailConfig` on Converse:** every round resends the whole conversation → up to 6 checks of the same
+question (found by an external review of the first plan).
+**Decisions:** newest message only on input (forged history = accepted, documented gap; the output check still
+runs); a blocked question still counts; guard unavailable → 503 + refund (fail closed, never answered unchecked).
+**Prices verified** in the AWS Pricing API (ContentPolicy $0.15 / 1K text units; the $0.08 prompt-attack price is the
+separate InvokeGuardrailChecks product) → ≈ 2 units ≈ $0.0003 per question ≈ +35% on Nova 2 Lite.
+**Files:** `ai/ContentGuard`, `GuardVerdict`, `GuardReport`, `BedrockContentGuard` (new), `ChatService` (`guarded()`
+around the unchanged `loop()`), `ChatReply` (+ `guard`), `ChatHandler` (one Bedrock client for model + guard, env
+→ OFF when unset), `AskAssistant` (`guardrail` log field); tests `FakeContentGuard`, `BedrockContentGuardTest`,
+6 ChatServiceTest cases, 1 ChatHandlerTest case (+ the 6.3b "4th question never reached the model" assertion
+restored); harness takes `GUARDRAIL_ID`/`GUARDRAIL_VERSION`. CDK: `CfnGuardrail` + `CfnGuardrailVersion` (description
+= settings hash → a settings change makes a new version), IAM `bedrock:ApplyGuardrail` on that guardrail only.
+**Checked in scratch:** 111 tests, PMD + SpotBugs 0. `cdk diff` beta: + Guardrail, + GuardrailVersion, + IAM, 2 env
+vars, 2 outputs, JAR; prod: JAR + Lambda versions only.
+**Gotcha:** SDK 2.29.52 `GuardrailContentPolicyAction` has only BLOCKED (NONE came with detect mode later).
 
 ## Gotchas collected
 
