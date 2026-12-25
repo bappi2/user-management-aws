@@ -13,12 +13,18 @@ import java.util.List;
  * @param modelCalls how many model calls it took (log only)
  * @param stopReason why the last model call stopped (log only)
  * @param toolErrors "tool: code" or "tool: code: details" for every tool call that didn't succeed (log only)
+ * @param guard      what the ContentGuard did (log only, 6.2f)
  */
 public record ChatReply(String reply, List<String> toolsUsed, Usage quota, AiUsage tokens, int modelCalls,
-                        StopReason stopReason, List<String> toolErrors) {
+                        StopReason stopReason, List<String> toolErrors, GuardReport guard) {
 
     public ChatReply {
         toolsUsed = List.copyOf(toolsUsed);
         toolErrors = List.copyOf(toolErrors);
+    }
+
+    /** Same answer with the guard's report and, if the output check blocked, a replaced text. */
+    ChatReply withGuard(String newReply, GuardReport report) {
+        return new ChatReply(newReply, toolsUsed, quota, tokens, modelCalls, stopReason, toolErrors, report);
     }
 }

@@ -15,6 +15,8 @@ import com.usermanagement.api.ai.AiUsage;
 import com.usermanagement.api.ai.ChatReply;
 import com.usermanagement.api.ai.ChatService;
 import com.usermanagement.api.ai.ChatSettings;
+import com.usermanagement.api.ai.ContentGuard;
+import com.usermanagement.api.ai.ContentGuard.Source;
 import com.usermanagement.api.ai.Role;
 import com.usermanagement.api.ai.StopReason;
 import com.usermanagement.api.ai.ToolRegistry;
@@ -49,6 +51,7 @@ class ChatServiceTest {
     private final ToolRegistry tools = new ToolRegistry(
             List.of(new GetMyProfileTool(), new GetMyUsageTool(quotas), new ProDemoTool()), 8192);
     private final FakeAiClient ai = new FakeAiClient();
+    private final FakeContentGuard guard = new FakeContentGuard();
 
     /** A clock that moves {@code step} forward every time it is read: tests the time budget without waiting. */
     private static final class SteppingClock extends Clock {
@@ -78,7 +81,7 @@ class ChatServiceTest {
     }
 
     private ChatService service(Clock clock) {
-        return new ChatService(ai, tools, quotas, ChatSettings.DEFAULTS, clock);
+        return new ChatService(ai, guard, tools, quotas, ChatSettings.DEFAULTS, clock);
     }
 
     private ChatService service() {
@@ -232,5 +235,93 @@ class ChatServiceTest {
         AiContent.ToolResult result = (AiContent.ToolResult) ai.requests().get(1).messages().get(2).content().get(0);
         assertTrue(result.error());
         assertTrue(result.json().contains("\"required\":\"PRO\""));
+    }
+
+    // --- 6.2f content guard ----------------------------------------------------
+
+    /**
+     * THE cost rule of 6.2f: the guard runs around the loop, not inside it. Three tool rounds = four model calls,
+     * each resending the whole conversation, but still exactly two checks: the question and the final reply.
+     */
+    @Test
+    void guardRunsExactlyTwiceEvenWithSeveralToolRounds() {
+        ai.then(FakeAiClient.toolCall("t1", "get_my_usage", Map.of()))
+          .then(FakeAiClient.toolCall("t2", "get_my_profile", Map.of()))
+          .then(FakeAiClient.toolCall("t3", "get_my_usage", Map.of()))
+          .then(FakeAiClient.text("You have 2 left."));
+
+        ChatReply reply = service().chat(free, QUESTION);
+
+        assertEquals(4, ai.requests().size());
+        assertEquals(List.of(
+                new FakeContentGuard.Check(Source.INPUT, "How many questions do I have left?"),
+                new FakeContentGuard.Check(Source.OUTPUT, "You have 2 left.")), guard.checks());
+        assertEquals(2, reply.guard().checks());
+        assertEquals(2, reply.guard().textUnits());
+        assertEquals(null, reply.guard().blockedBy());
+        assertEquals("You have 2 left.", reply.reply());
+    }
+
+    @Test
+    void onlyTheNewestUserMessageIsChecked() {
+        ai.then(FakeAiClient.text("Yes."));
+
+        service().chat(free, List.of(AiMessage.user("Hi"), AiMessage.assistant("Hello!"),
+                AiMessage.user("Am I on FREE?")));
+
+        assertEquals(new FakeContentGuard.Check(Source.INPUT, "Am I on FREE?"), guard.checks().get(0));
+    }
+
+    @Test
+    void blockedQuestionNeverReachesTheModelAndStillCounts() {
+        guard.blocking(Source.INPUT);
+
+        ChatReply reply = service().chat(free, QUESTION);
+
+        assertEquals("Sorry, I can't help with that.", reply.reply());
+        assertEquals(0, ai.requests().size());   // no model tokens spent
+        assertEquals(1, guard.checks().size());  // nothing to check on the way out
+        assertEquals(1, used());                 // decided Dec 24: counts (deters probing)
+        assertEquals(StopReason.BLOCKED, reply.stopReason());
+        assertEquals(0, reply.modelCalls());
+        assertEquals(Source.INPUT, reply.guard().blockedBy());
+        assertEquals(List.of("PROMPT_ATTACK"), reply.guard().filters());
+    }
+
+    @Test
+    void blockedAnswerIsReplacedAndStillCounts() {
+        guard.blocking(Source.OUTPUT);
+        ai.then(FakeAiClient.text("Something offensive"));
+
+        ChatReply reply = service().chat(free, QUESTION);
+
+        assertEquals("Sorry, I can't help with that.", reply.reply());
+        assertEquals(1, used());
+        assertEquals(Source.OUTPUT, reply.guard().blockedBy());
+        assertEquals(List.of("INSULTS"), reply.guard().filters());
+        assertEquals(1, reply.modelCalls());   // the model's work stays visible in the log
+    }
+
+    @Test
+    void guardUnavailableIs503AndRefundsWithoutAnswering() {
+        guard.failing(new AiUnavailableException("throttled", null));
+
+        ApiException e = assertThrows(ApiException.class, () -> service().chat(free, QUESTION));
+
+        assertEquals(503, e.status());
+        assertEquals(0, ai.requests().size());   // fail closed: never answered unchecked
+        assertEquals(0, used());
+    }
+
+    @Test
+    void guardOffIsReportedAsOff() {
+        ai.then(FakeAiClient.text("Hi."));
+        ChatService off = new ChatService(ai, ContentGuard.OFF, tools, quotas, ChatSettings.DEFAULTS,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+
+        ChatReply reply = off.chat(free, QUESTION);
+
+        assertFalse(reply.guard().enabled());
+        assertEquals("Hi.", reply.reply());
     }
 }

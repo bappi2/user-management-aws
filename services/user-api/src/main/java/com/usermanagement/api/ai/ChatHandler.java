@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import org.crac.Core;
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 /**
@@ -26,14 +27,16 @@ public final class ChatHandler extends ApiHandler {
 
     /** Called by the Lambda runtime once per cold start. Settings come from the stage config (environments.ts). */
     public ChatHandler() {
-        this(AwsClients.dynamoDb(), AwsClients.requireEnv("TABLE_NAME"));
+        this(AwsClients.dynamoDb(), AwsClients.bedrockRuntime(), AwsClients.requireEnv("TABLE_NAME"));
         Core.getGlobalContext().register(this);
     }
 
-    private ChatHandler(DynamoDbClient dynamo, String tableName) {
+    /** One Bedrock client for the model AND the guardrail (same service, same timeouts). */
+    private ChatHandler(DynamoDbClient dynamo, BedrockRuntimeClient bedrock, String tableName) {
         this(new DynamoDbUserRepository(dynamo, tableName),
                 new Quotas(new DynamoDbUsageRepository(dynamo, tableName), Clock.systemUTC()),
-                new BedrockConverseAiClient(AwsClients.bedrockRuntime(), AwsClients.requireEnv("AI_MODEL")),
+                new BedrockConverseAiClient(bedrock, AwsClients.requireEnv("AI_MODEL")),
+                contentGuard(bedrock),
                 new ChatSettings(
                         intEnv("AI_MAX_TOOL_ROUNDS"),
                         Duration.ofSeconds(intEnv("AI_TIME_BUDGET_SECONDS")),
@@ -43,20 +46,32 @@ public final class ChatHandler extends ApiHandler {
                 parseOrigins(System.getenv("ALLOWED_ORIGINS")));
     }
 
-    /** Tests: FakeAiClient, in-memory repositories, a fixed clock. */
-    public ChatHandler(UserRepository users, Quotas quotas, AiClient ai, ChatSettings settings,
+    /** Tests: FakeAiClient, FakeContentGuard, in-memory repositories, a fixed clock. */
+    public ChatHandler(UserRepository users, Quotas quotas, AiClient ai, ContentGuard guard, ChatSettings settings,
                        int maxToolOutputBytes, Clock clock, Set<String> allowedOrigins) {
-        super(endpoints(users, quotas, ai, settings, maxToolOutputBytes, clock), allowedOrigins);
+        super(endpoints(users, quotas, ai, guard, settings, maxToolOutputBytes, clock), allowedOrigins);
     }
 
-    private static List<Endpoint> endpoints(UserRepository users, Quotas quotas, AiClient ai, ChatSettings settings,
-                                            int maxToolOutputBytes, Clock clock) {
+    /**
+     * 6.2f: {@code ai.guardrail: true} in environments.ts → CDK sets AI_GUARDRAIL_ID + AI_GUARDRAIL_VERSION →
+     * Bedrock Guardrails. Not set → OFF (no check, no cost).
+     */
+    private static ContentGuard contentGuard(BedrockRuntimeClient bedrock) {
+        String id = System.getenv("AI_GUARDRAIL_ID");
+        if (id == null || id.isBlank()) {
+            return ContentGuard.OFF;
+        }
+        return new BedrockContentGuard(bedrock, id, AwsClients.requireEnv("AI_GUARDRAIL_VERSION"));
+    }
+
+    private static List<Endpoint> endpoints(UserRepository users, Quotas quotas, AiClient ai, ContentGuard guard,
+                                            ChatSettings settings, int maxToolOutputBytes, Clock clock) {
         // The assistant's tools (≈ the endpoint list): a new project adds its own here.
         ToolRegistry tools = new ToolRegistry(List.of(
                 new GetMyProfileTool(),
                 new GetMyUsageTool(quotas),
                 new ProDemoTool()), maxToolOutputBytes);
-        ChatService chat = new ChatService(ai, tools, quotas, settings, clock);
+        ChatService chat = new ChatService(ai, guard, tools, quotas, settings, clock);
         // same registry → panel = model's tool list
         return List.of(
                 new AskAssistant(users, chat),

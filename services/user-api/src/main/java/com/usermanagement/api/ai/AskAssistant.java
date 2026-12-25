@@ -128,6 +128,23 @@ public final class AskAssistant implements Endpoint {
         log.put("toolErrors", reply.toolErrors());
         log.put("replyChars", reply.reply().length());
         log.put("quotaUsed", reply.quota().used());
+        log.put("guardrail", guardLog(reply.guard()));
+        return log;
+    }
+
+    /** 6.2f measurement on beta: cost (text units), latency and which filter blocked. Never the text. */
+    private static Object guardLog(GuardReport guard) {
+        if (!guard.enabled()) {
+            return "off";
+        }
+        Map<String, Object> log = new LinkedHashMap<>();
+        log.put("checks", guard.checks());
+        log.put("textUnits", guard.textUnits());
+        log.put("latencyMs", guard.latencyMs());
+        if (guard.blockedBy() != null) {
+            log.put("blockedBy", guard.blockedBy().name());
+            log.put("filters", guard.filters());
+        }
         return log;
     }
 

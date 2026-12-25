@@ -18,10 +18,14 @@ import java.util.Set;
  *
  * <ol>
  *   <li>Count the question FIRST ({@code Quotas.consume}: 429 before any model cost)</li>
+ *   <li>6.2f: ContentGuard checks the newest user message (blocked → fixed reply, no model call, still counts)</li>
  *   <li>Up to {@code maxToolRounds} rounds: model asks for tools → we run them → results go back</li>
  *   <li>After the rounds or the time budget: one last call that must answer with what it has</li>
+ *   <li>6.2f: ContentGuard checks the final reply (blocked → fixed reply, still counts)</li>
  *   <li>Any failure → refund (it was our fault, not the user's); AiUnavailable → 503 Ai.Unavailable</li>
  * </ol>
+ *
+ * <p>The guard runs exactly twice, AROUND the loop, never inside it (ChatServiceTest pins this down).
  */
 public final class ChatService {
 
@@ -48,13 +52,16 @@ public final class ChatService {
     static final String CUT_OFF_NOTE = "\n\n(The answer was cut off.)";
 
     private final AiClient ai;
+    private final ContentGuard guard;
     private final ToolRegistry tools;
     private final Quotas quotas;
     private final ChatSettings settings;
     private final Clock clock;
 
-    public ChatService(AiClient ai, ToolRegistry tools, Quotas quotas, ChatSettings settings, Clock clock) {
+    public ChatService(AiClient ai, ContentGuard guard, ToolRegistry tools, Quotas quotas, ChatSettings settings,
+                       Clock clock) {
         this.ai = ai;
+        this.guard = guard;
         this.tools = tools;
         this.quotas = quotas;
         this.settings = settings;
@@ -65,7 +72,7 @@ public final class ChatService {
     public ChatReply chat(User user, List<AiMessage> conversation) {
         Usage consumed = quotas.consume(user, QuotaFeature.AI_CHAT); // 429 here: no model call, nothing to refund
         try {
-            return loop(user, conversation, consumed);
+            return guarded(user, conversation, consumed);
         } catch (AiUnavailableException e) {
             quotas.refund(user, consumed);
             throw ApiException.aiUnavailable();
@@ -75,8 +82,30 @@ public final class ChatService {
         }
     }
 
-    private ChatReply loop(User user, List<AiMessage> conversation, Usage consumed) {
-        Instant deadline = clock.instant().plus(settings.timeBudget());
+    /**
+     * 6.2f decisions (Dec 24): only the NEWEST user message is checked on input (older ones were checked when they
+     * were new; a forged history only reaches the user's own conversation, and the output check still runs on
+     * whatever it causes). A blocked question still counts (deters probing; the check was paid for).
+     */
+    private ChatReply guarded(User user, List<AiMessage> conversation, Usage consumed) {
+        Instant deadline = clock.instant().plus(settings.timeBudget());   // the checks' time counts too
+        GuardRun run = new GuardRun();
+
+        GuardVerdict input = run.check(ContentGuard.Source.INPUT, newestUserText(conversation));
+        if (input.blocked()) {
+            return new ChatReply(BLOCKED_REPLY, List.of(), consumed, AiUsage.NONE, 0, StopReason.BLOCKED, List.of(),
+                    run.report(ContentGuard.Source.INPUT, input));
+        }
+
+        ChatReply answer = loop(user, conversation, consumed, deadline);
+
+        GuardVerdict output = run.check(ContentGuard.Source.OUTPUT, answer.reply());
+        return output.blocked()
+                ? answer.withGuard(BLOCKED_REPLY, run.report(ContentGuard.Source.OUTPUT, output))
+                : answer.withGuard(answer.reply(), run.report(null, output));
+    }
+
+    private ChatReply loop(User user, List<AiMessage> conversation, Usage consumed, Instant deadline) {
         List<AiMessage> messages = new ArrayList<>(conversation);
         Set<String> toolsUsed = new LinkedHashSet<>();
         List<String> toolErrors = new ArrayList<>();
@@ -105,7 +134,37 @@ public final class ChatService {
                 continue;
             }
             return new ChatReply(replyText(response), List.copyOf(toolsUsed), consumed, tokens, round + 1,
-                    response.stopReason(), toolErrors);
+                    response.stopReason(), toolErrors, GuardReport.NOT_RUN);
+        }
+    }
+
+    /** AskAssistant guarantees: the last message is from the user and is one text block. */
+    private static String newestUserText(List<AiMessage> conversation) {
+        AiMessage newest = conversation.get(conversation.size() - 1);
+        return newest.content().stream()
+                .filter(AiContent.Text.class::isInstance)
+                .map(content -> ((AiContent.Text) content).text())
+                .reduce("", (a, b) -> a.isEmpty() ? b : a + "\n" + b);
+    }
+
+    /** Runs the guard and adds up what it cost (checks, units, time) for the log line. */
+    private final class GuardRun {
+        private int checks;
+        private int textUnits;
+        private long nanos;
+
+        GuardVerdict check(ContentGuard.Source source, String text) {
+            long start = System.nanoTime();
+            GuardVerdict verdict = guard.check(source, text);
+            nanos += System.nanoTime() - start;
+            checks++;
+            textUnits += verdict.textUnits();
+            return verdict;
+        }
+
+        GuardReport report(ContentGuard.Source blockedBy, GuardVerdict last) {
+            return new GuardReport(guard.enabled(), checks, textUnits, blockedBy,
+                    blockedBy == null ? List.of() : last.filters(), nanos / 1_000_000);
         }
     }
 

@@ -11,6 +11,7 @@ import com.usermanagement.api.ai.AiContent;
 import com.usermanagement.api.ai.AiUnavailableException;
 import com.usermanagement.api.ai.ChatHandler;
 import com.usermanagement.api.ai.ChatSettings;
+import com.usermanagement.api.ai.ContentGuard;
 import com.usermanagement.api.http.Json;
 import com.usermanagement.api.quotas.QuotaFeature;
 import com.usermanagement.api.quotas.Quotas;
@@ -36,7 +37,8 @@ class ChatHandlerTest {
     private final InMemoryUserRepository users = new InMemoryUserRepository();
     private final Quotas quotas = new Quotas(new InMemoryUsageRepository(), Clock.fixed(NOW, ZoneOffset.UTC));
     private final FakeAiClient ai = new FakeAiClient();
-    private final ChatHandler handler = new ChatHandler(users, quotas, ai, ChatSettings.DEFAULTS, 8192,
+    private final FakeContentGuard guard = new FakeContentGuard();
+    private final ChatHandler handler = new ChatHandler(users, quotas, ai, guard, ChatSettings.DEFAULTS, 8192,
             Clock.fixed(NOW, ZoneOffset.UTC), Set.of("http://localhost:5173"));
 
     ChatHandlerTest() {
@@ -97,6 +99,20 @@ class ChatHandlerTest {
         assertEquals(429, response.getStatusCode());
         assertEquals("Quota.Exceeded", body(response).get("code").asText());
         assertTrue(body(response).has("resetAt"));   // the page shows "more on <time>" from it
+        assertEquals(3, ai.requests().size());   // the 4th question never reached the model
+    }
+
+    /** 6.2f: a blocked question is a normal 200 with the fixed reply (the page shows it like any answer). */
+    @Test
+    void blockedQuestionIs200WithTheFixedReplyAndCounts() throws Exception {
+        guard.blocking(ContentGuard.Source.INPUT);
+
+        var response = call(ONE_QUESTION, USER_ID);
+
+        assertEquals(200, response.getStatusCode());
+        assertEquals("Sorry, I can't help with that.", body(response).get("reply").asText());
+        assertEquals(1, body(response).get("quota").get("used").asInt());
+        assertEquals(0, ai.requests().size());
     }
 
     @Test

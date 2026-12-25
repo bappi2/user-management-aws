@@ -2,10 +2,13 @@ package com.usermanagement.api;
 
 import com.usermanagement.api.ai.AiMessage;
 import com.usermanagement.api.ai.AiUnavailableException;
+import com.usermanagement.api.ai.BedrockContentGuard;
 import com.usermanagement.api.ai.BedrockConverseAiClient;
 import com.usermanagement.api.ai.ChatReply;
 import com.usermanagement.api.ai.ChatService;
 import com.usermanagement.api.ai.ChatSettings;
+import com.usermanagement.api.ai.ContentGuard;
+import com.usermanagement.api.ai.GuardReport;
 import com.usermanagement.api.ai.ToolRegistry;
 import com.usermanagement.api.ai.tools.GetMyProfileTool;
 import com.usermanagement.api.ai.tools.GetMyUsageTool;
@@ -33,6 +36,8 @@ import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
  * Model comparison (Phase 6): the same questions on several Bedrock models through the REAL ChatService loop.
  * Fake data (in-memory quotas, made-up users, fixed clock) so expected answers are exact.
  * MODEL_COMPARISON=1 AWS_REGION=us-west-2 MODELS=a,b,c RUNS=2 OUT=/path/results.tsv mvn test -Dtest=ModelComparisonLiveTest
+ * 6.2f: add GUARDRAIL_ID=… GUARDRAIL_VERSION=… (beta stack outputs) to run every question through the real
+ * guardrail: a "BLOCKED" in the guard column on these normal questions = a false positive.
  */
 @EnabledIfEnvironmentVariable(named = "MODEL_COMPARISON", matches = "1")
 class ModelComparisonLiveTest {
@@ -90,7 +95,7 @@ class ModelComparisonLiveTest {
         int runs = Integer.parseInt(System.getenv().getOrDefault("RUNS", "2"));
         Path out = Path.of(System.getenv("OUT"));
         List<String> rows = new ArrayList<>();
-        rows.add("model\tcase\trun\tpass\tfailures\ttools\ttoolErrors\tcalls\tin\tout\tstop\tms\treply");
+        rows.add("model\tcase\trun\tpass\tfailures\ttools\ttoolErrors\tcalls\tin\tout\tstop\tguard\tms\treply");
 
         try (BedrockRuntimeClient bedrock = AwsClients.bedrockRuntime()) {
             for (String model : models) {
@@ -111,8 +116,8 @@ class ModelComparisonLiveTest {
         }
         ToolRegistry tools = new ToolRegistry(
                 List.of(new GetMyProfileTool(), new GetMyUsageTool(quotas), new ProDemoTool()), 8192);
-        ChatService chat = new ChatService(new BedrockConverseAiClient(bedrock, model), tools, quotas,
-                ChatSettings.DEFAULTS, CLOCK);
+        ChatService chat = new ChatService(new BedrockConverseAiClient(bedrock, model), guard(bedrock), tools,
+                quotas, ChatSettings.DEFAULTS, CLOCK);
 
         long start = System.currentTimeMillis();
         ChatReply r;
@@ -120,7 +125,7 @@ class ModelComparisonLiveTest {
             r = chat.chat(c.user(), c.conversation());
         } catch (ApiException | AiUnavailableException e) {
             return String.join("\t", model, c.id(), String.valueOf(run), "ERROR", e.toString().replace('\t', ' '),
-                    "", "", "", "", "", "", String.valueOf(System.currentTimeMillis() - start), "");
+                    "", "", "", "", "", "", "", String.valueOf(System.currentTimeMillis() - start), "");
         }
         long ms = System.currentTimeMillis() - start;
 
@@ -139,6 +144,21 @@ class ModelComparisonLiveTest {
         return String.join("\t", model, c.id(), String.valueOf(run), failures.isEmpty() ? "PASS" : "FAIL",
                 String.join("; ", failures), String.join(",", r.toolsUsed()), String.join("; ", r.toolErrors()),
                 String.valueOf(r.modelCalls()), String.valueOf(r.tokens().inputTokens()),
-                String.valueOf(r.tokens().outputTokens()), String.valueOf(r.stopReason()), String.valueOf(ms), reply);
+                String.valueOf(r.tokens().outputTokens()), String.valueOf(r.stopReason()), guardColumn(r.guard()),
+                String.valueOf(ms), reply);
+    }
+
+    private static ContentGuard guard(BedrockRuntimeClient bedrock) {
+        String id = System.getenv("GUARDRAIL_ID");
+        return id == null || id.isBlank() ? ContentGuard.OFF
+                : new BedrockContentGuard(bedrock, id, System.getenv().getOrDefault("GUARDRAIL_VERSION", "DRAFT"));
+    }
+
+    private static String guardColumn(GuardReport g) {
+        if (!g.enabled()) {
+            return "off";
+        }
+        return (g.blockedBy() == null ? "ok" : "BLOCKED " + g.blockedBy() + " " + g.filters())
+                + " units=" + g.textUnits() + " " + g.latencyMs() + "ms";
     }
 }

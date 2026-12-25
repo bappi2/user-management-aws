@@ -9,6 +9,8 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as apigw from 'aws-cdk-lib/aws-apigateway';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as bedrock from 'aws-cdk-lib/aws-bedrock';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
@@ -269,6 +271,45 @@ export class UserManagementStack extends Stack {
     }
     const chatFunctionName = `${APP.name}-${config.stage}-chat`;
 
+    // 6.2f: Bedrock guardrail, only where config.ai.guardrail. Java calls ApplyGuardrail TWICE per question
+    // (newest user message + final reply), never on every model call. Two-way door: strengths tuned on beta.
+    const guardrailEnv: Record<string, string> = {};
+    let guardrail: bedrock.CfnGuardrail | undefined;
+    if (config.ai.guardrail) {
+      const guardrailProps: bedrock.CfnGuardrailProps = {
+        name: chatFunctionName,
+        description: 'Assistant (6.2f): prompt attacks on the question, harmful content on question and answer',
+        // Required by AWS but unused: ApplyGuardrail only reports, Java answers with its own fixed text.
+        blockedInputMessaging: "Sorry, I can't help with that.",
+        blockedOutputsMessaging: "Sorry, I can't help with that.",
+        contentPolicyConfig: {
+          filtersConfig: [
+            // Jailbreak / injection: only checked on input (AWS requires outputStrength NONE for it).
+            { type: 'PROMPT_ATTACK', inputStrength: 'HIGH', outputStrength: 'NONE' },
+            ...['HATE', 'INSULTS', 'SEXUAL', 'VIOLENCE', 'MISCONDUCT'].map((type) => ({
+              type, inputStrength: 'MEDIUM', outputStrength: 'MEDIUM',
+            })),
+          ],
+        },
+      };
+      guardrail = new bedrock.CfnGuardrail(this, 'ChatGuardrail', guardrailProps);
+
+      // A version is a frozen snapshot of the settings. Its description carries a hash of them, so changing
+      // a setting creates a NEW version (CloudFormation replaces the resource) and the Lambda gets the new
+      // number in the same deploy. Without this the version would silently keep the old settings.
+      const settingsHash = crypto.createHash('sha256').update(JSON.stringify(guardrailProps)).digest('hex').slice(0, 12);
+      const guardrailVersion = new bedrock.CfnGuardrailVersion(this, 'ChatGuardrailVersion', {
+        guardrailIdentifier: guardrail.attrGuardrailId,
+        description: `settings ${settingsHash}`,
+      });
+
+      guardrailEnv.AI_GUARDRAIL_ID = guardrail.attrGuardrailId;
+      guardrailEnv.AI_GUARDRAIL_VERSION = guardrailVersion.attrVersion;
+      // For the comparison harness: GUARDRAIL_ID=… GUARDRAIL_VERSION=… (false-positive check on real questions)
+      new CfnOutput(this, 'GuardrailId', { value: guardrail.attrGuardrailId });
+      new CfnOutput(this, 'GuardrailVersion', { value: guardrailVersion.attrVersion });
+    }
+
     const chatLogs = new logs.LogGroup(this, 'ChatFunctionLogs', {
       logGroupName: `/aws/lambda/${chatFunctionName}`,
       retention: logs.RetentionDays.ONE_WEEK,
@@ -289,6 +330,7 @@ export class UserManagementStack extends Stack {
         AI_TIME_BUDGET_SECONDS: String(config.ai.timeBudgetSeconds),
         AI_MAX_TOKENS: String(config.ai.maxTokens),
         AI_MAX_TOOL_OUTPUT_BYTES: String(config.ai.maxToolOutputBytes),
+        ...guardrailEnv,   // empty when ai.guardrail is false → Java uses ContentGuard.OFF
       },
     });
 
@@ -303,6 +345,14 @@ export class UserManagementStack extends Stack {
         `arn:aws:bedrock:us-*::foundation-model/${config.ai.model.slice('us.'.length)}`,
       ],
     }));
+
+    // 6.2f: ApplyGuardrail on THIS guardrail only (no statement at all where the guardrail is off).
+    if (guardrail) {
+      chatFunction.addToRolePolicy(new iam.PolicyStatement({
+        actions: ['bedrock:ApplyGuardrail'],
+        resources: [guardrail.attrGuardrailArn],
+      }));
+    }
 
     const chatAlias = new lambda.Alias(this, 'ChatFunctionLive', {
       aliasName: 'live',
