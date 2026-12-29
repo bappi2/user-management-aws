@@ -73,7 +73,21 @@ public class ApiHandler implements RequestHandler<APIGatewayProxyRequestEvent, A
 
     @Override
     public APIGatewayProxyResponseEvent handleRequest(APIGatewayProxyRequestEvent event, Context context) {
-        return withCors(event, route(event, context));
+                return withCors(event, noStore(route(event, context)));
+    }
+
+    /**
+     * 6.4: API answers are per user (profile, usage, chat): no browser, proxy or CDN may keep a copy. Every
+     * response passes here, errors included; gateway errors get the same header from CDK (gatewayProblem).
+     */
+    private static APIGatewayProxyResponseEvent noStore(APIGatewayProxyResponseEvent response) {
+        var headers = new HashMap<String, String>();
+        if (response.getHeaders() != null) {
+            headers.putAll(response.getHeaders());   // copy: HttpResponses uses immutable Map.of
+        }
+        headers.put("Cache-Control", "no-store");
+        response.setHeaders(headers);
+        return response;
     }
 
     private APIGatewayProxyResponseEvent route(APIGatewayProxyRequestEvent event, Context context) {

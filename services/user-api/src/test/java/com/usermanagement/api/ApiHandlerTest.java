@@ -160,6 +160,24 @@ class ApiHandlerTest {
         assertEquals("http://localhost:5173", response.getHeaders().get("Access-Control-Allow-Origin"));
         assertEquals("Origin", response.getHeaders().get("Vary"));
     }
+    
+    /** 6.4: per-user answers must never be cached, success and error alike. */
+    @Test
+    void everyResponseIsNoStore() {
+        var users = new InMemoryUserRepository();
+        users.insert(new User(USER_ID, "jane@example.com", "Jane", "Doe", Tier.FREE, 0));
+        var corsHandler = new ApiHandler(users, quotas, Set.of("http://localhost:5173"));
+
+        var ok = corsHandler.handleRequest(profileRequestWithOrigin("http://localhost:5173"), null);
+        var notFound = new ApiHandler(new InMemoryUserRepository(), quotas, Set.of())
+                .handleRequest(profileRequestWithOrigin("https://evil.example"), null);
+
+        assertEquals(200, ok.getStatusCode());
+        assertEquals("no-store", ok.getHeaders().get("Cache-Control"));
+        assertEquals("http://localhost:5173", ok.getHeaders().get("Access-Control-Allow-Origin"));  // CORS kept
+        assertEquals(404, notFound.getStatusCode());
+        assertEquals("no-store", notFound.getHeaders().get("Cache-Control"));
+    }
 
     @Test
     void unknownOriginGetsNoCorsHeader() {

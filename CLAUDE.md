@@ -132,6 +132,15 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   (`Clock.fixed` in tests). GET /me returns `usage: {AI_CHAT: {used, limit, remaining, resetAt?}}` (loops over the
   enum). Demo `POST /v1/demo/quota` (`ConsumeQuotaDemo`) removed in 6.3b (the chat is the metered feature now). First POST route → CORS
   allowMethods includes POST. `ApiHandler` builds ONE DynamoDB client for both repositories
+- Observability (6.4, decided Dec 25, budget: stay inside the CloudWatch free tier of 10 alarms + 10 custom metrics):
+  API Gateway's account-wide CloudWatch logging role lives in the PIPELINE stack (`ApiGatewayAccount`, role RETAINed;
+  one stack per account, deployed by UpdatePipeline before the stages). Access logs JSON per stage
+  (`/aws/apigateway/<name>-<stage>-access`, 1 week, no IP/body), X-Ray on the stage + all Lambdas (no SDK instrumentation),
+  `Cache-Control: no-store` on every Java response (`ApiHandler.noStore`) and gateway response. Alarms behind config
+  `monitoring.alarms` per stage, **false on beta AND prod until paying users** (decided Dec 25; free tier is shared
+  by every project in the account): false = no SNS topic, no metric filters, no alarms. Later prod only (5 alarms);
+  SNS email subscribed BY CLI (email never in the public repo); test once by flipping beta on + `set-alarm-state`. Kill switch:
+  SSM parameter per stage (standard = free), read with a 60 s cache, checked before the quota
 - Tutorial (4.3d): `tutorialVersion` number on PROFILE (not written at insert: missing = 0; insert Map.of is at its
   10-pair max). GET /me returns it; PUT /v1/users/me/tutorial `{"version": n}` (model: integer ≥ 1; Java `atLeast`)
   → 204. One conditional UpdateItem `attribute_exists(pk) AND (attribute_not_exists(tutorialVersion) OR
@@ -703,8 +712,11 @@ in get_my_usage, "reply in the user's language", harness in repo), deployed beta
 (Dec 23): demo POST /v1/demo/quota removed (Java + CDK) + prompt rule "never mention tool names". Deployed beta + prod
 (935c646) + `create-deployment` on both stages (stale route gotcha), both verified 11 paths / 404. **6.2f guardrails
 built** (Dec 24, scratch-verified: 111 tests, PMD/SpotBugs 0; `cdk diff` beta = + Guardrail, + GuardrailVersion,
-+ ApplyGuardrail IAM, 2 env vars, 2 outputs, JAR; prod = JAR + versions only). **Next: user applies the patch → beta
-test (jailbreaks block, the 12 questions don't, cost/latency from the log) → 6.4.**
++ ApplyGuardrail IAM, 2 env vars, 2 outputs, JAR; prod = JAR + versions only). Deployed beta (53619cb, Dec 25):
+jailbreaks blocked, 12/12 comparison questions pass through the real guardrail (0 false positives), measured +30%
+cost, +0.2–0.5 s. Prod gets only the JAR (guard off). Prod deployed (guard off). **6.4 in progress** (Dec 25): 6.4a
+logs/tracing/no-store built in scratch (112 tests, diffs reviewed) → then 6.4b alarms (prod only) → 6.4c kill switch. Small todo: model
+still named a tool once (04-pro-locked) → harness mustNot `get_` + firmer prompt.
 After Phase 6 (ends with 6.8) comes Phase 7 Stripe, then Phase 8 feedback; then (or when an idea is ready) the user starts a NEW project
 from the template (README checklist).
 Done before: Phase 5 (trimmed) + 5.6b + pipeline path filter, live on beta + prod (8e7240d).

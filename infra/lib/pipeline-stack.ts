@@ -1,9 +1,11 @@
-import { Stack, StackProps } from 'aws-cdk-lib';
+import { Stack, StackProps, RemovalPolicy } from 'aws-cdk-lib';
 import { APP } from '../config/app';
 import { Construct } from 'constructs';
 import * as pipelines from 'aws-cdk-lib/pipelines';
 import * as codebuild from 'aws-cdk-lib/aws-codebuild';
 import * as codepipeline from 'aws-cdk-lib/aws-codepipeline';
+import * as apigw from 'aws-cdk-lib/aws-apigateway';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import { PIPELINE } from '../config/pipeline';
 import { STAGES } from '../config/environments';
 import { UserManagementStage } from './user-management-stage';
@@ -22,6 +24,8 @@ function smokeTest(stage: UserManagementStage): pipelines.ShellStep {
       '[ "$(curl -s -o /dev/null -w "%{http_code}" "$WEB_URL/config.json")" = "200" ]',
       '[ "$(curl -s -o /dev/null -w "%{http_code}" "${API_URL}v1/users/profile")" = "401" ]',
       '[ "$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: $WEB_URL" -H "Access-Control-Request-Method: GET" "${API_URL}v1/users/profile")" = "204" ]',
+      // 6.4: API answers are never cached (here: the gateway's own 401)
+      'curl -s -D - -o /dev/null "${API_URL}v1/users/profile" | grep -qi "^cache-control: no-store"',
     ],
   });
 }
@@ -30,6 +34,19 @@ function smokeTest(stage: UserManagementStage): pipelines.ShellStep {
 export class PipelineStack extends Stack {
   constructor(scope: Construct, id: string, props: StackProps) {
     super(scope, id, props);
+
+    // 6.4: account-level setting, so it lives in the ONE stack per account (not in beta/prod, which would
+    // overwrite each other): the role API Gateway uses to write access logs to CloudWatch. Deployed by
+    // UpdatePipeline (self-mutation) BEFORE the stages turn their access logs on. RETAIN: deleting this stack
+    // must not break logging of stages that still exist.
+    const apiGatewayLogRole = new iam.Role(this, 'ApiGatewayCloudWatchRole', {
+      assumedBy: new iam.ServicePrincipal('apigateway.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AmazonAPIGatewayPushToCloudWatchLogs'),
+      ],
+    });
+    apiGatewayLogRole.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    new apigw.CfnAccount(this, 'ApiGatewayAccount', { cloudWatchRoleArn: apiGatewayLogRole.roleArn });
 
     // Source: GitHub through the CodeConnections app (no token stored in AWS)
     const source = pipelines.CodePipelineSource.connection(PIPELINE.repo, PIPELINE.branch, {
