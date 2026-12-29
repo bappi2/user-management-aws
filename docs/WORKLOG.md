@@ -914,6 +914,14 @@ restored); harness takes `GUARDRAIL_ID`/`GUARDRAIL_VERSION`. CDK: `CfnGuardrail`
 **Checked in scratch:** 111 tests, PMD + SpotBugs 0. `cdk diff` beta: + Guardrail, + GuardrailVersion, + IAM, 2 env
 vars, 2 outputs, JAR; prod: JAR + Lambda versions only.
 **Gotcha:** SDK 2.29.52 `GuardrailContentPolicyAction` has only BLOCKED (NONE came with detect mode later).
+**Deployed beta (Dec 25, merge 53619cb, run 5d0da328):** guardrail `8yjouol59jo5` version 1, env on the `live` alias.
+Hosted test (umtest2, PRO): 2 jailbreaks blocked on INPUT (PROMPT_ATTACK, 0 model calls, 1 unit, counted);
+normal questions answered with exactly 2 checks / 2 units. Blocked questions ARE billed (1 unit in `usage`).
+Measured: model ≈ $0.00099 per answered question (2,593 in / 50 out), guard $0.0003 → **+30%**; guard time 180–490 ms
+in Lambda (first call slowest). Harness with the real guardrail (Nova 2 Lite, 12 questions, ~$0.02): **12/12 PASS,
+0 false positives** (Spanish + follow-up fine), only 09-injection blocked (correct). Found on the way (model, not
+guardrail): 04-pro-locked named the tool `get_pro_insight` despite the 6.3b prompt rule → later: harness mustNot
+`get_` + firmer prompt.
 
 ## Gotchas collected
 

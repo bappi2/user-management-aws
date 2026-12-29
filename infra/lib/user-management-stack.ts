@@ -214,6 +214,7 @@ export class UserManagementStack extends Stack {
       },
       loggingFormat: lambda.LoggingFormat.JSON,
       snapStart: lambda.SnapStartConf.ON_PUBLISHED_VERSIONS,
+      tracing: lambda.Tracing.ACTIVE,   // 6.4: X-Ray (free tier 100k traces/month); CDK adds the xray:Put* permissions
     };
 
     const apiFunction = new lambda.Function(this, 'ApiFunction', {
@@ -360,12 +361,35 @@ export class UserManagementStack extends Stack {
     });
 
 
+    // 6.4: one JSON line per API request, incl. the ones API Gateway answers itself (401/403/404/429): their
+    // requestId (in our Problem Details) becomes searchable. Needs the account's API Gateway logging role
+    // (PipelineStack). No IP address and no body (privacy); the user's sub only when signed in.
+    const accessLogs = new logs.LogGroup(this, 'ApiAccessLogs', {
+      logGroupName: `/aws/apigateway/${APP.name}-${config.stage}-access`,
+      retention: logs.RetentionDays.ONE_WEEK,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
     const api = new apigw.RestApi(this, 'Api', {
       restApiName: `${APP.name}-${config.stage}`,
       deployOptions: {
         stageName: config.stage,
         throttlingRateLimit: config.api.throttleRateLimit,
         throttlingBurstLimit: config.api.throttleBurstLimit,
+        tracingEnabled: true,   // 6.4: X-Ray from API Gateway into the Lambda (one trace per request)
+        accessLogDestination: new apigw.LogGroupLogDestination(accessLogs),
+        accessLogFormat: apigw.AccessLogFormat.custom(JSON.stringify({
+          requestId: '$context.requestId',
+          time: '$context.requestTime',
+          method: '$context.httpMethod',
+          resource: '$context.resourcePath',
+          status: '$context.status',
+          errorType: '$context.error.responseType',   // e.g. THROTTLED, UNAUTHORIZED (set when API Gateway answered)
+          latencyMs: '$context.responseLatency',
+          integrationMs: '$context.integration.latency',
+          userId: '$context.authorizer.claims.sub',
+          xrayTraceId: '$context.xrayTraceId',
+        })),
       },
       defaultCorsPreflightOptions: {
         allowOrigins: allowedOrigins,
@@ -436,6 +460,7 @@ export class UserManagementStack extends Stack {
         responseHeaders: {
           'Content-Type': "'application/problem+json'",
           'Access-Control-Allow-Origin': "'*'",
+          'Cache-Control': "'no-store'",   // 6.4: same as every Java response
         },
         templates: { 'application/json': problem(code, title, status) },
       });
