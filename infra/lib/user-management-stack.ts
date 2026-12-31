@@ -11,6 +11,9 @@ import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as bedrock from 'aws-cdk-lib/aws-bedrock';
 import * as crypto from 'crypto';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import * as fs from 'fs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
@@ -594,6 +597,63 @@ export class UserManagementStack extends Stack {
       distributionPaths: ['/index.html', '/config.json'],
     });
 
+        // ---------- 6.4b: alarms → SNS email, only where config.monitoring.alarms (off = nothing created, $0) ----------
+    // 5 alarms + 2 custom metrics per stage: inside the CloudWatch free tier (10 + 10 per ACCOUNT).
+    // Email: subscribe by CLI (never in this public repo), see the AlarmTopicArn output.
+    if (config.monitoring.alarms) {
+      const alarmTopic = new sns.Topic(this, 'AlarmTopic', { topicName: `${APP.name}-${config.stage}-alarms` });
+      new CfnOutput(this, 'AlarmTopicArn', { value: alarmTopic.topicArn });
+      const notify = new cwActions.SnsAction(alarmTopic);
+      const namespace = `${APP.stackPrefix}/${config.stage}`;
+
+      // Custom metrics from the ai.chat log line (raw JSON on stdout, see AskAssistant.log).
+      // Input + output tokens go into ONE metric (two filters, same name = one billed metric).
+      const tokens = { metricNamespace: namespace, metricName: 'AiTokens' };
+      chatLogs.addMetricFilter('AiInputTokensFilter', {
+        ...tokens,
+        filterPattern: logs.FilterPattern.literal('{ $.event = "ai.chat" && $.outcome = "answered" }'),
+        metricValue: '$.inputTokens',
+      });
+      chatLogs.addMetricFilter('AiOutputTokensFilter', {
+        ...tokens,
+        filterPattern: logs.FilterPattern.literal('{ $.event = "ai.chat" && $.outcome = "answered" }'),
+        metricValue: '$.outputTokens',
+      });
+      chatLogs.addMetricFilter('AiUnavailableFilter', {
+        metricNamespace: namespace,
+        metricName: 'AiUnavailable',
+        filterPattern: logs.FilterPattern.literal('{ $.event = "ai.chat" && $.status = 503 }'),
+        metricValue: '1',
+      });
+
+      const alarm = (id: string, description: string, metric: cloudwatch.IMetric, threshold: number,
+                     evaluationPeriods = 1) => {
+        const a = new cloudwatch.Alarm(this, id, {
+          alarmName: `${APP.name}-${config.stage}-${id}`,
+          alarmDescription: description,
+          metric,
+          threshold,
+          evaluationPeriods,
+          comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+          treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,   // no traffic = fine, not "insufficient data"
+        });
+        a.addAlarmAction(notify);
+        return a;
+      };
+      const fiveMinutes = Duration.minutes(5);
+
+      alarm('Api5xx', 'API answered 5xx (our bug or AWS trouble)',
+        api.metricServerError({ period: fiveMinutes, statistic: 'Sum' }), 1);
+      alarm('ChatErrors', 'Chat Lambda crashed (unhandled error, timeout)',
+        chatFunction.metricErrors({ period: fiveMinutes, statistic: 'Sum' }), 1);
+      alarm('ChatSlow', 'Chat p90 duration over 20 s for 15 minutes (API Gateway gives up at 29 s)',
+        chatFunction.metricDuration({ period: fiveMinutes, statistic: 'p90' }), 20_000, 3);
+      alarm('AiUnavailable', 'Bedrock unavailable 3+ times in 15 minutes (503 Ai.Unavailable)',
+        new cloudwatch.Metric({ namespace, metricName: 'AiUnavailable', period: Duration.minutes(15), statistic: 'Sum' }), 3);
+      alarm('AiTokensDaily', `Assistant used ${config.monitoring.dailyTokenAlarm} tokens or more in one day (cost)`,
+        new cloudwatch.Metric({ namespace, metricName: 'AiTokens', period: Duration.days(1), statistic: 'Sum' }),
+        config.monitoring.dailyTokenAlarm);
+    }
     this.webUrl = new CfnOutput(this, 'WebUrl', { value: webOrigin });
 
 

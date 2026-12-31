@@ -32,6 +32,7 @@ export const STAGES: Record<Stage, StageConfig> = {
       timeoutSeconds: 60,
       guardrail: true,    // 6.2f: measure cost + false positives here first
     },
+        monitoring: { alarms: false, dailyTokenAlarm: 1_000_000 },   // 6.4b: on briefly only to test the alarm emails
   },
   prod: {
     stage: 'prod',
@@ -56,6 +57,8 @@ export const STAGES: Record<Stage, StageConfig> = {
       timeoutSeconds: 60,
       guardrail: false,   // 6.2f: on before real users (6.7), level from the beta measurement
     },
+    // 6.4b: turn on with the first paying users. 1M tokens/day ≈ 385 questions ≈ $0.35/day on Nova 2 Lite
+    monitoring: { alarms: false, dailyTokenAlarm: 1_000_000 },
   },
 
 };
