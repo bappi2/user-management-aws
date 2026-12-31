@@ -32,5 +32,9 @@ export interface StageConfig {
     readonly timeoutSeconds: number;      // chat Lambda timeout (> 29 s: a late answer still finishes cleanly)
     readonly guardrail: boolean;          // 6.2f: Bedrock guardrail on question + answer (~+35% per question; prod off until real users)
   };
+  readonly monitoring: {                  // 6.4b
+    readonly alarms: boolean;             // false = no SNS topic, metric filters or alarms at all (free tier is shared per account)
+    readonly dailyTokenAlarm: number;     // alarm when the assistant uses more tokens than this in one day (input + output)
+  };
 
 }

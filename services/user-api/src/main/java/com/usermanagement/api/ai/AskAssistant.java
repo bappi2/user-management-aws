@@ -1,9 +1,7 @@
 package com.usermanagement.api.ai;
 
-import com.amazonaws.services.lambda.runtime.LambdaRuntime;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
-import com.amazonaws.services.lambda.runtime.logging.LogLevel;
 import com.usermanagement.api.Endpoint;
 import com.usermanagement.api.http.ApiException;
 import com.usermanagement.api.http.HttpResponses;
@@ -67,10 +65,10 @@ public final class AskAssistant implements Endpoint {
         try {
             reply = chat.chat(user, conversation);
         } catch (ApiException e) {
-            log(LogLevel.WARN, failureLog(user, request, e, start));   // 429 Quota.Exceeded, 503 Ai.Unavailable
+            log("WARN", event, failureLog(user, request, e, start));   // 429 Quota.Exceeded, 503 Ai.Unavailable
             throw e;
         }
-        log(LogLevel.INFO, successLog(user, request, reply, start));
+        log("INFO", event, successLog(user, request, reply, start));
         return HttpResponses.ok(new Response(reply.reply(), reply.toolsUsed(), UsageView.of(reply.quota())));
     }
 
@@ -166,7 +164,17 @@ public final class AskAssistant implements Endpoint {
         return log;
     }
 
-    private static void log(LogLevel level, Map<String, Object> fields) {
-        LambdaRuntime.getLogger().log(Json.write(fields), level);
+    /**
+     * 6.4b: written to STDOUT as one raw JSON line, NOT via LambdaLogger: with the JSON log format LambdaLogger
+     * stores our JSON as an escaped string inside "message", which CloudWatch metric filters can't read
+     * ({@code $.inputTokens} would never match). Stdout lines are stored as they are (checked on beta: the priming
+     * lines). So we add what the wrapper used to add: level and the API Gateway requestId.
+     */
+    private static void log(String level, APIGatewayProxyRequestEvent event, Map<String, Object> fields) {
+        Map<String, Object> line = new LinkedHashMap<>();
+        line.put("level", level);
+        line.put("requestId", event.getRequestContext() == null ? null : event.getRequestContext().getRequestId());
+        line.putAll(fields);
+        System.out.println(Json.write(line));
     }
 }

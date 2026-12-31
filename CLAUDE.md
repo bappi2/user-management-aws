@@ -151,6 +151,10 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   `aws apigateway get-export --stage-name <stage> --export-type oas30` and `create-deployment` if needed (hit twice:
   6.3b on Dec 24; after `create-deployment` the old route answers for ~30 s more, then 404). Run it AFTER the stage's
   pipeline deploy, per stage (beta and prod each)
+- GOTCHA (6.4a, Dec 28): a NEW API deployment takes ~30 s to reach every API Gateway node, so a smoke test right
+  after the deploy can still get the OLD answer (the no-store check failed once: stage switched 20:56:26, test a few
+  seconds later; header there a minute later). Smoke checks on something a deploy CHANGES must retry (~6 × 10 s);
+  recovery: "Retry failed actions" on the stage
 - GOTCHA: API Gateway request models are per Content-Type; a non-JSON content type skips body validation.
   Java validation stays authoritative
 - Lambda runtime: Java 21 on arm64, 1024 MB, low-level DynamoDB client + url-connection-client, SDK timeouts 3s/1s,
@@ -715,7 +719,8 @@ built** (Dec 24, scratch-verified: 111 tests, PMD/SpotBugs 0; `cdk diff` beta = 
 + ApplyGuardrail IAM, 2 env vars, 2 outputs, JAR; prod = JAR + versions only). Deployed beta (53619cb, Dec 25):
 jailbreaks blocked, 12/12 comparison questions pass through the real guardrail (0 false positives), measured +30%
 cost, +0.2–0.5 s. Prod gets only the JAR (guard off). Prod deployed (guard off). **6.4 in progress** (Dec 25): 6.4a
-logs/tracing/no-store built in scratch (112 tests, diffs reviewed) → then 6.4b alarms (prod only) → 6.4c kill switch. Small todo: model
+logs/tracing/no-store deployed beta (f48498d, Dec 28: role set, access logs JSON, X-Ray traces, no-store; smoke
+test failed once on deployment propagation → retry + retrying smoke line rides with 6.4b) → then 6.4b alarms (prod only) → 6.4c kill switch. Small todo: model
 still named a tool once (04-pro-locked) → harness mustNot `get_` + firmer prompt.
 After Phase 6 (ends with 6.8) comes Phase 7 Stripe, then Phase 8 feedback; then (or when an idea is ready) the user starts a NEW project
 from the template (README checklist).

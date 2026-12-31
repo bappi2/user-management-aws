@@ -24,8 +24,9 @@ function smokeTest(stage: UserManagementStage): pipelines.ShellStep {
       '[ "$(curl -s -o /dev/null -w "%{http_code}" "$WEB_URL/config.json")" = "200" ]',
       '[ "$(curl -s -o /dev/null -w "%{http_code}" "${API_URL}v1/users/profile")" = "401" ]',
       '[ "$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS -H "Origin: $WEB_URL" -H "Access-Control-Request-Method: GET" "${API_URL}v1/users/profile")" = "204" ]',
-      // 6.4: API answers are never cached (here: the gateway's own 401)
-      'curl -s -D - -o /dev/null "${API_URL}v1/users/profile" | grep -qi "^cache-control: no-store"',
+      // 6.4: API answers are never cached (here: the gateway's own 401). Retries for ~60 s: a new API deployment
+      // takes ~30 s to reach every API Gateway node, so the first answers can still come from the old one.
+      'ok=0; for i in 1 2 3 4 5 6; do if curl -s -D - -o /dev/null "${API_URL}v1/users/profile" | grep -qi "^cache-control: no-store"; then ok=1; break; fi; sleep 10; done; [ "$ok" = 1 ]',
     ],
   });
 }
