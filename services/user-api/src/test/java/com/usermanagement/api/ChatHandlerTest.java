@@ -8,6 +8,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.usermanagement.api.ai.AiContent;
+import com.usermanagement.api.ai.AiSwitch;
 import com.usermanagement.api.ai.AiUnavailableException;
 import com.usermanagement.api.ai.ChatHandler;
 import com.usermanagement.api.ai.ChatSettings;
@@ -38,7 +39,9 @@ class ChatHandlerTest {
     private final Quotas quotas = new Quotas(new InMemoryUsageRepository(), Clock.fixed(NOW, ZoneOffset.UTC));
     private final FakeAiClient ai = new FakeAiClient();
     private final FakeContentGuard guard = new FakeContentGuard();
-    private final ChatHandler handler = new ChatHandler(users, quotas, ai, guard, ChatSettings.DEFAULTS, 8192,
+    private boolean aiOn = true;
+    private final AiSwitch aiSwitch = () -> aiOn;   // flipped by the kill-switch test
+    private final ChatHandler handler = new ChatHandler(users, quotas, ai, guard, aiSwitch, ChatSettings.DEFAULTS, 8192,
             Clock.fixed(NOW, ZoneOffset.UTC), Set.of("http://localhost:5173"));
 
     ChatHandlerTest() {
@@ -114,7 +117,20 @@ class ChatHandlerTest {
         assertEquals(1, body(response).get("quota").get("used").asInt());
         assertEquals(0, ai.requests().size());
     }
+    
+    /** 6.4c: switched off → 503 Ai.Disabled before anything costs money or counts. */
+    @Test
+    void killSwitchOffReturns503WithoutCountingOrCalling() throws Exception {
+        aiOn = false;
 
+        var response = call(ONE_QUESTION, USER_ID);
+
+        assertEquals(503, response.getStatusCode());
+        assertEquals("Ai.Disabled", body(response).get("code").asText());
+        assertEquals(0, quotas.find(users.findById(USER_ID).orElseThrow(), QuotaFeature.AI_CHAT).used());
+        assertEquals(0, ai.requests().size());
+        assertEquals(0, guard.checks().size());
+    }
     @Test
     void modelUnavailableReturns503AndRefunds() throws Exception {
         ai.thenFail(new AiUnavailableException("throttled", null));

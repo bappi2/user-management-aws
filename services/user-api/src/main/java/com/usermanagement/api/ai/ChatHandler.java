@@ -37,6 +37,7 @@ public final class ChatHandler extends ApiHandler {
                 new Quotas(new DynamoDbUsageRepository(dynamo, tableName), Clock.systemUTC()),
                 new BedrockConverseAiClient(bedrock, AwsClients.requireEnv("AI_MODEL")),
                 contentGuard(bedrock),
+                new DynamoDbAiSwitch(dynamo, tableName, Clock.systemUTC(), Duration.ofSeconds(60)),
                 new ChatSettings(
                         intEnv("AI_MAX_TOOL_ROUNDS"),
                         Duration.ofSeconds(intEnv("AI_TIME_BUDGET_SECONDS")),
@@ -47,9 +48,9 @@ public final class ChatHandler extends ApiHandler {
     }
 
     /** Tests: FakeAiClient, FakeContentGuard, in-memory repositories, a fixed clock. */
-    public ChatHandler(UserRepository users, Quotas quotas, AiClient ai, ContentGuard guard, ChatSettings settings,
-                       int maxToolOutputBytes, Clock clock, Set<String> allowedOrigins) {
-        super(endpoints(users, quotas, ai, guard, settings, maxToolOutputBytes, clock), allowedOrigins);
+    public ChatHandler(UserRepository users, Quotas quotas, AiClient ai, ContentGuard guard, AiSwitch aiSwitch,
+                       ChatSettings settings, int maxToolOutputBytes, Clock clock, Set<String> allowedOrigins) {
+        super(endpoints(users, quotas, ai, guard, aiSwitch, settings, maxToolOutputBytes, clock), allowedOrigins);
     }
 
     /**
@@ -65,7 +66,8 @@ public final class ChatHandler extends ApiHandler {
     }
 
     private static List<Endpoint> endpoints(UserRepository users, Quotas quotas, AiClient ai, ContentGuard guard,
-                                            ChatSettings settings, int maxToolOutputBytes, Clock clock) {
+                                            AiSwitch aiSwitch, ChatSettings settings, int maxToolOutputBytes,
+                                            Clock clock) {
         // The assistant's tools (≈ the endpoint list): a new project adds its own here.
         ToolRegistry tools = new ToolRegistry(List.of(
                 new GetMyProfileTool(),
@@ -74,7 +76,7 @@ public final class ChatHandler extends ApiHandler {
         ChatService chat = new ChatService(ai, guard, tools, quotas, settings, clock);
         // same registry → panel = model's tool list
         return List.of(
-                new AskAssistant(users, chat),
+                new AskAssistant(users, chat, aiSwitch),
                 new GetAssistantCapabilities(users, tools, quotas));   
     }
 

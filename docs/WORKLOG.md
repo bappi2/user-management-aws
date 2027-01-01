@@ -923,6 +923,23 @@ in Lambda (first call slowest). Harness with the real guardrail (Nova 2 Lite, 12
 guardrail): 04-pro-locked named the tool `get_pro_insight` despite the 6.3b prompt rule → later: harness mustNot
 `get_` + firmer prompt.
 
+### 6.4a + 6.4b: logs, tracing, no-store, alarms behind a switch (Dec 25–30)
+**6.4a (f48498d):** API Gateway's account-wide CloudWatch role in the PIPELINE stack (`ApiGatewayAccount`, role RETAINed,
+deployed by UpdatePipeline before the stages); JSON access logs per stage (`/aws/apigateway/<name>-<stage>-access`, 1 week,
+no IP/body); X-Ray on the stage + all Lambdas (SnapStart compatible: `Restore` subsegment); `Cache-Control: no-store` in
+`ApiHandler.noStore` + all 9 gateway responses; smoke test checks it. Beta SmokeTest failed ONCE: the new API deployment
+needs ~30 s to reach every node, the check ran seconds after the switch → "Retry failed actions" passed; the check now
+retries 6 × 10 s.
+**6.4b (e464cb6):** found first with `test-metric-filter` (read-only): Lambda's JSON log format stores a LambdaLogger
+message as an escaped STRING (`{ $.message.event = "ai.chat" }` → 0 matches), so tokens couldn't be summed. Stdout lines
+stay raw (the priming lines proved it) → `AskAssistant.log` writes the `ai.chat` line via `System.out` with `level` +
+`requestId`. Alarms behind `monitoring.alarms` (false on beta AND prod: free tier is per account): SNS topic, 3 metric
+filters → 2 custom metrics (`AiTokens` input+output, `AiUnavailable`), 5 alarms (Api5xx, ChatErrors, ChatSlow p90 > 20 s
+×3, AiUnavailable ≥ 3/15 min, AiTokensDaily ≥ `dailyTokenAlarm` 1M). `cdk diff` with the switch off: JAR only; switched on
+in scratch: exactly those resources.
+**Beta check (Dec 30):** real line is raw JSON (`inputTokens` 2487 / `outputTokens` 49), the filter matches; the same
+`requestId` finds the access log line (200, 2,733 ms, 2,699 in Lambda) and its X-Ray trace id.
+
 ## Gotchas collected
 
 1. zsh: pasted `#` comments, `$VAR` not word-split, `=word` expansion, `$RANDOM` repeats in subshells

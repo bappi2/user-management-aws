@@ -43,10 +43,12 @@ public final class AskAssistant implements Endpoint {
 
     private final UserRepository users;
     private final ChatService chat;
+    private final AiSwitch aiSwitch;
 
-    public AskAssistant(UserRepository users, ChatService chat) {
+    public AskAssistant(UserRepository users, ChatService chat, AiSwitch aiSwitch) {
         this.users = users;
         this.chat = chat;
+        this.aiSwitch = aiSwitch;
     }
 
     @Override
@@ -59,6 +61,9 @@ public final class AskAssistant implements Endpoint {
         Request request = Json.read(event.getBody(), Request.class);
         List<AiMessage> conversation = validate(request);
         User user = CurrentUser.require(event, users);
+        if (!aiSwitch.enabled()) {
+            throw ApiException.aiDisabled();   // 6.4c kill switch: before the quota, guardrail and model
+        }
 
         long start = System.nanoTime();
         ChatReply reply;

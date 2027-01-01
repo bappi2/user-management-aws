@@ -59,6 +59,12 @@ public final class ApiException extends RuntimeException {
                 "The assistant is busy right now. This question was not counted; please try again in a moment.", null);
     }
 
+    /** 6.4c: the kill switch is off (DynamoDB item CONFIG#AI / SWITCH); nothing was counted. */
+    public static ApiException aiDisabled() {
+        return new ApiException(503, "Ai.Disabled", "Assistant paused",
+                "The assistant is paused right now. This question was not counted; please try again later.", null);
+    }
+    
     public static ApiException serverError() {
         return new ApiException(500, "Server.Error", "Something went wrong", "Unexpected error", null);
     }

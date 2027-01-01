@@ -52,6 +52,11 @@ export class ApiError extends Error {
   get isAiUnavailable(): boolean {
     return this.status === 503 && this.problem?.code === 'Ai.Unavailable';
   }
+
+  /** 503 Ai.Disabled (6.4c): the owner paused the assistant (kill switch); nothing was counted */
+  get isAiDisabled(): boolean {
+    return this.status === 503 && this.problem?.code === 'Ai.Disabled';
+  }
 }
 
 

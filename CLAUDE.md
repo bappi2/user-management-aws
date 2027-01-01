@@ -139,8 +139,11 @@ forgot password) and the signed-in area (sidebar with locked PRO item, tier badg
   `Cache-Control: no-store` on every Java response (`ApiHandler.noStore`) and gateway response. Alarms behind config
   `monitoring.alarms` per stage, **false on beta AND prod until paying users** (decided Dec 25; free tier is shared
   by every project in the account): false = no SNS topic, no metric filters, no alarms. Later prod only (5 alarms);
-  SNS email subscribed BY CLI (email never in the public repo); test once by flipping beta on + `set-alarm-state`. Kill switch:
-  SSM parameter per stage (standard = free), read with a 60 s cache, checked before the quota
+  SNS email subscribed BY CLI (email never in the public repo); test once by flipping beta on + `set-alarm-state`. Kill switch
+  (6.4c): DynamoDB item `CONFIG#AI` / `SWITCH` (AP10; missing = ON, `enabled` BOOL false = OFF, not a BOOL = OFF,
+  read error = last value) via `AiSwitch` / `DynamoDbAiSwitch`, 60 s cache, checked in `AskAssistant` before the quota
+  → 503 `Ai.Disabled`. NOT SSM (decided Dec 30): the `ssm` SDK module grew the JAR 11.8 → 17.5 MB (+49%, every
+  function); the table needs no new dependency/IAM. Commands in docs/dynamodb.md
 - Tutorial (4.3d): `tutorialVersion` number on PROFILE (not written at insert: missing = 0; insert Map.of is at its
   10-pair max). GET /me returns it; PUT /v1/users/me/tutorial `{"version": n}` (model: integer ≥ 1; Java `atLeast`)
   → 204. One conditional UpdateItem `attribute_exists(pk) AND (attribute_not_exists(tutorialVersion) OR
@@ -411,9 +414,10 @@ can be switched to the Anthropic API directly (or Claude Platform on AWS) by con
 **Pattern source:** a friend's site (Firebase auth, per-feature freemium quotas, chat with ~5 tools, "What it can answer"
 panel, my-data tools gated on a linked account). Patterns only, no features copied.
 **Scope (decided Dec 17): the FULL Phase 6 in the template before the new project** (not the short path 6.2e → 6.3).
-Order: 6.2e → model comparison (~10 questions) → 6.3 chat page → 6.2f guardrails → 6.4 observability → 6.5 infra tests
-→ 6.6 validation rest → 6.8 account deletion (Step Functions) = **logical end of Phase 6**. 6.7 before real users
-stays parked (may wait for a real project; must be done before Stripe LIVE mode). Then **Phase 7 Stripe** (decided
+Order: 6.2e → model comparison (~10 questions) → 6.3 chat page → 6.2f guardrails → 6.4 observability.
+**Re-planned Dec 30** (after an external review, claims verified against the code): 6.4c kill switch → **6.4d review
+fixes** → **6.5 tests (slim infra + Vitest for frontend logic)** → 6.8 account deletion (Step Functions) = **logical end
+of Phase 6** (≈ 4 sessions from Dec 30). 6.6 moved into 6.7. 6.7 before real users stays parked (may wait for a real project; must be done before Stripe LIVE mode). Then **Phase 7 Stripe** (decided
 Dec 17), then **Phase 8 feedback** (decided Dec 19), see below. **Template freeze after Phase 8** (decided Dec 19):
 then the first real idea (customer conversations can start anytime, in parallel). Everything else from the Dec 19
 review is "build per project when needed, backport if reusable" (see "Per project, backport if reusable"). Estimate ≈ 8–10 sessions. Haiku 5.5 quota (support case) switches `ai.model` whenever AWS approves.
@@ -589,9 +593,25 @@ chars, no unbuilt contract fields, guardrails as a separate measured slice. Skip
   Plus AI cost controls (Dec 19; billing alert + per-user quota aren't enough): **kill switch** (`AI_ENABLED` read at
   request time, e.g. SSM parameter with a short cache → 503 `Ai.Disabled` without a deploy, FREE + PRO alike) and a
   **global daily token alarm** (metric from the `ai.chat` log line: inputTokens/outputTokens → alarm → SNS)
-- 6.5 Infra tests (was 5.6): `Template.fromStack` assertions (retention, exact IAM actions incl. "only the chat function
-  may call Bedrock", authorizer on every method, CORS, Lambda timeouts) in `infra/test`, run in Synth
-- 6.6 Validation rest (was rest of 5.3): 415 for non-JSON bodies (or a `$default` model), names need a non-space
+- **6.4d Review fixes** (external review Dec 30, every claim checked; all $0 in AWS):
+  HIGH (1) cross-tab sign-out: `Hub.listen('auth', …, { enableCrossTabEvents: true })` (Amplify 6.22.2 has it,
+  default false) + reset user-specific state when the identity changes (chat turns, /me);
+  (2) ONE overall deadline (~27 s from request start, < API Gateway's 29 s) and every Bedrock call's timeout = time
+  left (today: 20 s budget only stops new tool ROUNDS, the last call may take 25 s more → 504 to the user while the
+  Lambda finishes and the question counts; the 6.2 design's "kept rare" was wrong);
+  (3) blocked turns never re-sent: response field `blocked: true` (additive contract change) and the page drops
+  blocked question + reply from the history (today the next question carries the blocked text to the model in
+  NORMAL use, not only with forged history).
+  CHEAP medium: privacy page text (logs DO contain userId, tier, tool names, sizes, tokens; never message text);
+  smoke test checks config.json CONTENT (missing .json = SPA fallback 200 text/html, the check can't fail today);
+  `WebEntry` (index.html) `addDependency(WebAssets)`; frontend signs out only on `Auth.*` codes (not every 403);
+  quota-exhausted input re-enables at `resetAt` without a reload
+- 6.5 Tests (was 5.6; SLIM, decided Dec 30): `Template.fromStack` assertions in `infra/test`, run in Synth, only the
+  costly-mistake ones: "only the chat function may call Bedrock / ApplyGuardrail", authorizer on every non-OPTIONS
+  method, `monitoring.alarms: false` = no alarms/topic/metric filters, Lambda timeouts, log retention. Plus **Vitest**
+  for frontend LOGIC only (history trimming, blocked-turn filtering, `isAuthError` / `isTierError`), run in Synth's
+  `npm run build` step or a `npm test`. No browser end-to-end tests yet
+- 6.6 Validation rest (MOVED INTO 6.7 on Dec 30; was rest of 5.3): 415 for non-JSON bodies (or a `$default` model), names need a non-space
   (`\S`), no control characters in Java (`\p{Cc}`; gateway pattern only after a beta test), optional unknown-property
   field error, optional 405. Plus (found Dec 18 in the 6.2e test): wrong method WITH an `Authorization` header →
   403 `IncompleteSignatureException` → `Request.Failed` (frontend would sign out); map that gateway response type
@@ -599,7 +619,9 @@ chars, no unbuilt contract fields, guardrails as a separate measured slice. Skip
 - 6.7 Before real users (was 5.8; LAST, may wait for a real project): account linking (PreSignUp trigger), root user →
   IAM Identity Center + MFA, `USER_PASSWORD_AUTH` only on beta, prod `retainData` / PITR / deletionProtection,
   reproducible JAR (`project.build.outputTimestamp`), turn on `ai.guardrail` for prod (level chosen from the 6.2f
-  beta measurement)
+  beta measurement), **6.6 validation rest** (above), `monitoring.alarms: true` on prod + alarm-email test, and from the
+  Dec 30 review: quota retries with only the LAST operation id can double-count interleaved retries (documented in
+  AP7), tokens of earlier model calls are lost from the log/metric when a later call fails (503 path)
 
 ### Step Functions practice (user wants to learn it; Dec 1)
 - **6.8 Self-service account deletion** = first Step Function (Standard workflow). Backlog item + the privacy page
@@ -720,7 +742,10 @@ built** (Dec 24, scratch-verified: 111 tests, PMD/SpotBugs 0; `cdk diff` beta = 
 jailbreaks blocked, 12/12 comparison questions pass through the real guardrail (0 false positives), measured +30%
 cost, +0.2–0.5 s. Prod gets only the JAR (guard off). Prod deployed (guard off). **6.4 in progress** (Dec 25): 6.4a
 logs/tracing/no-store deployed beta (f48498d, Dec 28: role set, access logs JSON, X-Ray traces, no-store; smoke
-test failed once on deployment propagation → retry + retrying smoke line rides with 6.4b) → then 6.4b alarms (prod only) → 6.4c kill switch. Small todo: model
+test failed once on deployment propagation → retry; check now retries). 6.4b alarms behind `monitoring.alarms`
+(off everywhere) + `ai.chat` line raw JSON on stdout (e464cb6): deployed beta, line + metric filter + requestId across
+access log/X-Ray verified. 6.4c kill switch built in scratch (DynamoDB item, 119 tests,
+JAR unchanged), user typing it in. **Next: 6.4c deploy + beta test → 6.4d review fixes → 6.5 tests → 6.8.** Alarm-email test: when prod alarms are turned on Small todo: model
 still named a tool once (04-pro-locked) → harness mustNot `get_` + firmer prompt.
 After Phase 6 (ends with 6.8) comes Phase 7 Stripe, then Phase 8 feedback; then (or when an idea is ready) the user starts a NEW project
 from the template (README checklist).

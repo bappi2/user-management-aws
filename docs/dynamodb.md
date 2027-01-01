@@ -40,6 +40,23 @@ and each feature has its own window. A missing item means "never used" (or expir
 Limits and window lengths are NOT stored: they live in Java (`QuotaFeature`, per tier), so changing a limit needs no
 migration and applies on the next request. `resetAt` = `windowStart + window`.
 
+### `CONFIG#AI` / `SWITCH` (6.4c: the assistant's kill switch)
+
+One item for the whole stage, not per user. **Missing = ON** (nothing to create at deploy time); written only by
+hand. Chosen over an SSM parameter because the `ssm` SDK module made the Lambda JAR 49% bigger (11.8 → 17.5 MB).
+
+| Attribute | Type | Example | Notes |
+|---|---|---|---|
+| `pk` / `sk` | S | `CONFIG#AI` / `SWITCH` | |
+| `enabled` | BOOL | `false` | Anything that isn't a BOOL (a typo, a string "false") counts as OFF |
+
+Switch off / on (every Lambda instance follows within 60 s, no deploy):
+```bash
+aws dynamodb put-item --table-name usermanagement-<stage> \
+  --item '{"pk":{"S":"CONFIG#AI"},"sk":{"S":"SWITCH"},"enabled":{"BOOL":false}}'
+aws dynamodb delete-item --table-name usermanagement-<stage> --key '{"pk":{"S":"CONFIG#AI"},"sk":{"S":"SWITCH"}}'   # back ON
+```
+
 ## Current access patterns
 
 | # | Access pattern | Caller | Operation | Key | Condition / options | IAM |
@@ -53,6 +70,7 @@ migration and applies on the next request. `resetAt` = `windowStart + window`.
 | AP7 | Consume one use of a metered feature (6.1) | `Quotas.consume` → `UsageRepository` | UpdateItem (1–3 calls) | `USER#<sub>` / `USAGE#<feature>` | See "AP7 in detail" below | UpdateItem |
 | AP8 | Give a use back when the expensive call failed (6.1) | `Quotas.refund` | UpdateItem | `USER#<sub>` / `USAGE#<feature>` | `SET used = used - :one, lastRefundId = :op`; `used > :zero AND windowStart = :ws AND lastRefundId <> :op` (only the same window; retry-safe like AP7) | UpdateItem |
 | AP9 | Read usage for `/me` (6.1) | `GetMe` → `UsageRepository.find` | GetItem per feature | `USER#<sub>` / `USAGE#<feature>` | `ConsistentRead: true`; missing or expired → `used 0`, `resetAt null` | GetItem |
+| AP10 | Is the assistant switched on? (6.4c) | `AskAssistant` → `DynamoDbAiSwitch` | GetItem, at most once per 60 s per Lambda instance | `CONFIG#AI` / `SWITCH` | Eventually consistent (half the read cost; the 60 s cache delays more anyway). Missing → ON; not a BOOL → OFF; read error → last value (or ON) | GetItem (already granted) |
 
 IAM today: API function `GetItem` + `UpdateItem` (also covers AP7–AP9: UpdateItem creates a missing USAGE# item);
 trigger function `PutItem` + `GetItem`. Table TTL attribute: `expiresAt` (only USAGE# items carry it).
