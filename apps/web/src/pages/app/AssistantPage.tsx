@@ -87,6 +87,8 @@ export default function AssistantPage() {
           if (e instanceof ApiError && e.isQuotaError) {
             const resetAt = e.problem?.resetAt;   // used up (e.g. in another tab since the page loaded)
             setQuota((q) => ({ used: q?.limit ?? 0, limit: q?.limit ?? 0, remaining: 0, resetAt: resetAt ?? q?.resetAt }));
+          } else if (e instanceof ApiError && e.isAiDisabled) {
+            setNotice({ text: "The assistant is paused right now. Your question wasn't counted. Please try again later." });
           } else if (e instanceof ApiError && e.isAiUnavailable) {
             setNotice({ text: "The assistant isn't available right now. Your question wasn't counted. Please try again." });
           } else if (e instanceof ApiError && e.isAuthError) {
